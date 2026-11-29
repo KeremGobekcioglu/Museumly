@@ -32,10 +32,12 @@ import com.kg.museumly.presentation.feature.profile.components.MemberTicket
 import com.kg.museumly.presentation.feature.profile.components.TicketInk
 import com.kg.museumly.presentation.feature.profile.components.TicketMuted
 import com.kg.museumly.presentation.feature.profile.components.TicketPaper
-import com.kg.museumly.presentation.navigation.ProfilePage
 
 @Composable
-fun ProfilePage()
+fun ProfilePage(
+    state: ProfileUiState,
+    onIntent: (ProfileIntent) -> Unit,
+)
 {
     Column(
         modifier = Modifier
@@ -48,16 +50,21 @@ fun ProfilePage()
         )
     {
         MemberTicket(
-            isSignedIn = false,
+            isSignedIn = state.isSignedIn,
             hasGame = false,
-            onSignInClick = {},
-            visitDay = "4 Nov",
-            visitYear = "2026",
+            onSignInClick = { onIntent(ProfileIntent.SignInClicked) },
+            name = state.name,
+            photoUrl = state.photoUrl,
+            memberNumber = state.memberNumber,
+            memberSince = state.memberSince,
+            visitDay = state.visitDay,
+            visitYear = state.visitYear,
         )
         CouponStripRow(
-            favoriteCount = 24,
-            sharedCount = 7,
-            onFavoritesClick = {},
+            favoriteCount = state.favoriteCount,
+            // TODO(no share tracking yet): count shares once something records them.
+            sharedCount = 0,
+            onFavoritesClick = { onIntent(ProfileIntent.FavoritesClicked) },
             onSharedClick = {},
         )
         SettingsRow(onClick = {})
