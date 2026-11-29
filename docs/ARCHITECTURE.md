@@ -31,10 +31,28 @@ sequenceDiagram
 The backend only changes name/photo at sign-in, so `/me` is fetched after login and once each time the profile tab opens.
 The cached profile is shown only while `isSignedIn` is true; a 401 anywhere clears the token (`AuthInterceptor`) and the ticket goes back to "Day ticket".
 
+### Share history
+
+```mermaid
+flowchart LR
+  ShareButton[Share tap: feed / detail] --> NavGraph[MuseumlyNavGraph.onShare]
+  NavGraph --> Recorder[ShareHistoryViewModel.record]
+  NavGraph --> Host[ShareFlowHost sheet]
+  Recorder --> Repo[ArtworkRepository.markShared] --> Room[(shared table)]
+  Room --> Profile[ProfileViewModel sharedCount]
+  Room --> SharedVM[SharedViewModel] --> Screen[FavoritesScreen reused]
+```
+
+Same shape as favorites: one Room row per artwork, re-sharing bumps `sharedAt` so it moves to the top.
+`ShareFlowHost` stays artwork-agnostic; recording happens where the `Artwork` is still known.
+
 ## Decision log
 
 | date | decision | why | alternatives |
 |---|---|---|---|
+| 2026-11-30 | Favorites and Shared live in the outer NavHost, not the tab shell | Opened from Profile coupons, not tabs: full screen like Detail, back returns to Profile | Keep inside MainShell (navbar shown, no tab highlighted) |
+| 2026-11-30 | Count a share on button tap, not on send | `ACTION_SEND` can't confirm a send; one call site | Record on `ShareResult.Success` (needs id in `ShareContent`, still not a real send) |
+| 2026-11-30 | Shared list reuses favorites state/screen; DB v9 via destructive fallback | Identical behaviour, no second grid to maintain; no real users yet | Own screen copy; real Migration 8→9 |
 | 2026-11-29 | Cache `/me` in DataStore (`ProfileStore`, JSON) | Ticket renders offline and without a blank flash; data changes only at sign-in | Fetch on every open (flash, nothing offline); Room table (overkill for one row) |
 | 2026-11-29 | `loginWithGoogle` fetches `/me` itself, and a failed `/me` doesn't fail login | Login = token + profile in one place; the user is signed in either way | AuthViewModel calls both (UI knows call order) |
 | 2026-11-29 | Clear the cached profile before saving a new token | A failed `/me` must never show the previous account's ticket | Clear only on sign-out (misses 401-then-other-account) |

@@ -23,13 +23,11 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Badge
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.HourglassFull
 import androidx.compose.material.icons.filled.Museum
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Badge
-import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.Museum
 import androidx.compose.material.icons.outlined.Person
@@ -110,7 +108,6 @@ internal data class MainTab(
 
 internal val MainTabs: List<MainTab> = listOf(
     MainTab(ScrollPage, "Gallery", Icons.Outlined.Museum, Icons.Filled.Museum),
-    MainTab(FavoritesPage, "Favorites", Icons.Outlined.FavoriteBorder, Icons.Filled.Favorite),
     MainTab(ErasPage, label = "Eras", icon = Icons.Outlined.HourglassEmpty, selectedIcon = Icons.Filled.HourglassFull),
     MainTab(ProfilePage, label = "Profile", icon = Icons.Outlined.Person, selectedIcon = Icons.Filled.Person)
 )
@@ -123,12 +120,9 @@ internal fun MainBottomBar(
     isSelected: (MainTab) -> Boolean,
     onTabClick: (MainTab) -> Unit,
 ) {
-    var selectedIndex: Int = 0
-    for (index: Int in MainTabs.indices) {
-        if (isSelected(MainTabs[index])) {
-            selectedIndex = index
-        }
-    }
+    // Null until the tab NavHost reports a destination (its first frame after the shell
+    // comes back from Favorites/Detail). Defaulting to 0 made the light slide in from Gallery.
+    val selectedIndex: Int? = MainTabs.indexOfFirst(isSelected).takeIf { it >= 0 }
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
@@ -137,25 +131,28 @@ internal fun MainBottomBar(
             .heightIn(min = MainBottomBarHeight),
     ) {
         val slotWidth: Dp = maxWidth / MainTabs.size
-        val targetX: Dp = slotWidth * selectedIndex + (slotWidth - 24.dp) / 2
-        val lightX: Dp by animateDpAsState(
-            targetValue = targetX,
-            animationSpec = tween(300),
-            label = "light",
-        )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
                 .background(Color.White.copy(alpha = 0.10f)),
         )
-        Box(
-            modifier = Modifier
-                .offset(x = lightX)
-                .width(24.dp)
-                .height(1.dp)
-                .background(Color.White),
-        )
+        if (selectedIndex != null) {
+            // Created only once a tab is known, so the animation starts at the real tab.
+            val targetX: Dp = slotWidth * selectedIndex + (slotWidth - 24.dp) / 2
+            val lightX: Dp by animateDpAsState(
+                targetValue = targetX,
+                animationSpec = tween(300),
+                label = "light",
+            )
+            Box(
+                modifier = Modifier
+                    .offset(x = lightX)
+                    .width(24.dp)
+                    .height(1.dp)
+                    .background(Color.White),
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()

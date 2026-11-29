@@ -41,6 +41,12 @@ import com.kg.museumly.presentation.feature.detail.DetailScreen
 import com.kg.museumly.presentation.feature.detail.DetailUiState
 import com.kg.museumly.presentation.feature.detail.DetailViewModel
 import com.kg.museumly.presentation.feature.eras.era.EraEffect
+import com.kg.museumly.presentation.feature.favorites.FavoritesEffect
+import com.kg.museumly.presentation.feature.favorites.FavoritesIntent
+import com.kg.museumly.presentation.feature.favorites.FavoritesScreen
+import com.kg.museumly.presentation.feature.favorites.FavoritesUIState
+import com.kg.museumly.presentation.feature.favorites.FavoritesViewModel
+import com.kg.museumly.presentation.feature.shared.SharedViewModel
 import com.kg.museumly.presentation.feature.eras.era.EraScreen
 import com.kg.museumly.presentation.feature.eras.era.EraViewModel
 import com.kg.museumly.presentation.feature.onboarding.OnboardingEffect
@@ -51,16 +57,22 @@ import com.kg.museumly.presentation.feature.share.ShareFlowHost
 import com.kg.museumly.presentation.feature.share.ShareFlowState
 import com.kg.museumly.presentation.feature.share.card.artworkShareContent
 import com.kg.museumly.presentation.feature.share.rememberShareFlowState
+import com.kg.museumly.presentation.feature.shared.ShareHistoryViewModel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 @Composable
 fun MuseumlyNavGraph(onboardingDone: Boolean) {
     val context: Context = LocalContext.current
     val shareState: ShareFlowState = rememberShareFlowState()
+    val shareHistory: ShareHistoryViewModel = hiltViewModel()
     Box(modifier = Modifier.fillMaxSize()) {
         MuseumlyNavHost(
             onboardingDone = onboardingDone,
-            onShare = { artwork: Artwork, wallpaperUrl: String -> shareState.open(artworkShareContent(context, artwork, wallpaperUrl)) },
+            onShare = { artwork: Artwork, wallpaperUrl: String ->
+                shareHistory.record(artwork.id)
+                shareState.open(artworkShareContent(context, artwork, wallpaperUrl))
+            },
         )
         // One host for the whole app, above every screen, so the sheet and its snackbar
         // outlive the screen that opened them.
@@ -119,6 +131,51 @@ private fun MuseumlyNavHost(onboardingDone: Boolean, onShare: (Artwork, String) 
                     }
                 },
                 onShare = { artwork: Artwork -> onShare(artwork,artwork.imageUrl)},
+                onOpenFavorites = { navController.navigate(FavoritesPage) { launchSingleTop = true } },
+                onOpenShared = { navController.navigate(SharedPage) { launchSingleTop = true } },
+            )
+        }
+
+        // Favorites and Shared are opened from the profile coupons, so they sit above the
+        // shell like Detail: full screen, no navbar, back returns to Profile.
+        composable<FavoritesPage>(
+            enterTransition = {
+                fadeIn(tween(450)) + scaleIn(initialScale = 0.94f, animationSpec = tween(450))
+            },
+            popExitTransition = {
+                fadeOut(tween(350)) + scaleOut(targetScale = 0.94f, animationSpec = tween(350))
+            },
+        ) {
+            val viewmodel: FavoritesViewModel = hiltViewModel()
+            val state: FavoritesUIState by viewmodel.uiState.collectAsStateWithLifecycle()
+            ArtworkListRoute(
+                effects = viewmodel.effects,
+                state = state,
+                onIntent = viewmodel::onIntent,
+                emptyNoun = "favorites",
+                navController = navController,
+                // Pops only this page, so a double back tap can't pop MainPage (see EraPage).
+                onBack = { navController.popBackStack<FavoritesPage>(inclusive = true) },
+            )
+        }
+
+        composable<SharedPage>(
+            enterTransition = {
+                fadeIn(tween(450)) + scaleIn(initialScale = 0.94f, animationSpec = tween(450))
+            },
+            popExitTransition = {
+                fadeOut(tween(350)) + scaleOut(targetScale = 0.94f, animationSpec = tween(350))
+            },
+        ) {
+            val viewmodel: SharedViewModel = hiltViewModel()
+            val state: FavoritesUIState by viewmodel.uiState.collectAsStateWithLifecycle()
+            ArtworkListRoute(
+                effects = viewmodel.effects,
+                state = state,
+                onIntent = viewmodel::onIntent,
+                emptyNoun = "shared artworks",
+                navController = navController,
+                onBack = { navController.popBackStack<SharedPage>(inclusive = true) },
             )
         }
 
@@ -211,4 +268,26 @@ private fun MuseumlyNavHost(onboardingDone: Boolean, onShare: (Artwork, String) 
             )
         }
     }
+}
+
+// Favorites and Shared share one screen and one effect type; this wires them the same way.
+@Composable
+private fun ArtworkListRoute(
+    effects: Flow<FavoritesEffect>,
+    state: FavoritesUIState,
+    onIntent: (FavoritesIntent) -> Unit,
+    emptyNoun: String,
+    navController: NavHostController,
+    onBack: () -> Unit,
+) {
+    LaunchedEffect(Unit) {
+        effects.collect { effect: FavoritesEffect ->
+            when (effect) {
+                is FavoritesEffect.OpenDetail -> navController.navigate(DetailPage(effect.artworkId)) {
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
+    FavoritesScreen(state = state, onIntent = onIntent, onBack = onBack, emptyNoun = emptyNoun)
 }

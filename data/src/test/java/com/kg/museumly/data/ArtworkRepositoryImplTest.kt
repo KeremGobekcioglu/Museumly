@@ -116,7 +116,8 @@ class ArtworkRepositoryImplTest {
             seedSource = SeedSource(),
             turnSource = turnSource,
             favoritesDao = favoritesDao,
-            placementDao = placementDao
+            placementDao = placementDao,
+            sharedDao = database.sharedDao()
         )
     }
 
@@ -597,6 +598,20 @@ class ArtworkRepositoryImplTest {
         val feed = artworkDao.observeByList(Section.EUROPEAN.id).first()
         assertEquals(listOf("met:2", "met:1"), feed.map { it.id })
         assertTrue(repository.getFavoritesIds().first().contains("met:1"))
+    }
+
+    @Test
+    fun `markShared records the id once and getShared returns the artwork`() = runTest {
+        val met: FakeArtworkProvider = FakeArtworkProvider("met") { listOf("11") }
+        met.enqueue(PageResult(listOf(sampleArtwork("met:1"), sampleArtwork("met:2")), listOf(sampleDetail(), sampleDetail()), next = "2", status = PageStatus.OK))
+        val repository = repository(setOf(met))
+        repository.loadMore(Section.EUROPEAN, 20)
+
+        repository.markShared("met:1")
+        repository.markShared("met:1")
+
+        assertEquals(setOf("met:1"), repository.getSharedIds().first())
+        assertEquals(listOf("met:1"), repository.getShared(null).first().map { it.id })
     }
 
     @Test
