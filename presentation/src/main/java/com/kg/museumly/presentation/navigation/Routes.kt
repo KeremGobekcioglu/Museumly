@@ -14,6 +14,9 @@ data class DetailPage(val artworkId: String)
 object FavoritesPage
 
 @Serializable
+object SharedPage
+
+@Serializable
 object MainPage
 
 @Serializable

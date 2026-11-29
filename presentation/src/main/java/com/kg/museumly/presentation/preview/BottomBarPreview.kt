@@ -3,7 +3,7 @@ package com.kg.museumly.presentation.preview
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import com.kg.museumly.presentation.navigation.ErasPage
-import com.kg.museumly.presentation.navigation.FavoritesPage
+import com.kg.museumly.presentation.navigation.ProfilePage
 import com.kg.museumly.presentation.navigation.MainBottomBar
 import com.kg.museumly.presentation.navigation.ScrollPage
 
@@ -14,10 +14,10 @@ private fun BottomBarGalleryPreview() = MainBottomBar(
     onTabClick = {},
 )
 
-@Preview(name = "Bottom bar · Favorites", widthDp = 411)
+@Preview(name = "Bottom bar · Profile", widthDp = 411)
 @Composable
-private fun BottomBarFavoritesPreview() = MainBottomBar(
-    isSelected = { tab -> tab.route == FavoritesPage },
+private fun BottomBarProfilePreview() = MainBottomBar(
+    isSelected = { tab -> tab.route == ProfilePage },
     onTabClick = {},
 )
 

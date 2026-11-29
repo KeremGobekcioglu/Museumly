@@ -62,10 +62,9 @@ fun ProfilePage(
         )
         CouponStripRow(
             favoriteCount = state.favoriteCount,
-            // TODO(no share tracking yet): count shares once something records them.
-            sharedCount = 0,
+            sharedCount = state.sharedCount,
             onFavoritesClick = { onIntent(ProfileIntent.FavoritesClicked) },
-            onSharedClick = {},
+            onSharedClick = { onIntent(ProfileIntent.SharedClicked) },
         )
         SettingsRow(onClick = {})
     }

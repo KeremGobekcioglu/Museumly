@@ -10,14 +10,17 @@ data class ProfileUiState(
     val visitDay: String? = null,
     val visitYear: String? = null,
     val favoriteCount: Int = 0,
+    val sharedCount: Int = 0,
 )
 
 sealed interface ProfileIntent {
     data object SignInClicked : ProfileIntent
     data object FavoritesClicked : ProfileIntent
+    data object SharedClicked : ProfileIntent
 }
 
 sealed interface ProfileEffect {
     data object OpenSignIn : ProfileEffect
     data object OpenFavorites : ProfileEffect
+    data object OpenShared : ProfileEffect
 }

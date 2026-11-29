@@ -48,9 +48,10 @@ class ProfileViewModel(
         authRepository.isSignedIn,
         profileRepository.profile,
         artworkRepository.getFavoritesIds(),
-    ) { signedIn: Boolean, profile: UserProfile?, favoriteIds: Set<String> ->
-        toUiState(signedIn, profile, favoriteIds.size)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), toUiState(false, null, 0))
+        artworkRepository.getSharedIds(),
+    ) { signedIn: Boolean, profile: UserProfile?, favoriteIds: Set<String>, sharedIds: Set<String> ->
+        toUiState(signedIn, profile, favoriteIds.size, sharedIds.size)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), toUiState(false, null, 0, 0))
 
     init {
         // The cache shows right away; this only catches changes made on another device.
@@ -63,10 +64,11 @@ class ProfileViewModel(
         when (intent) {
             ProfileIntent.SignInClicked -> _effects.trySend(ProfileEffect.OpenSignIn)
             ProfileIntent.FavoritesClicked -> _effects.trySend(ProfileEffect.OpenFavorites)
+            ProfileIntent.SharedClicked -> _effects.trySend(ProfileEffect.OpenShared)
         }
     }
 
-    private fun toUiState(signedIn: Boolean, profile: UserProfile?, favoriteCount: Int): ProfileUiState {
+    private fun toUiState(signedIn: Boolean, profile: UserProfile?, favoriteCount: Int, sharedCount: Int): ProfileUiState {
         val zone: ZoneId = clock.zone
         val today: LocalDate = LocalDate.now(clock)
         // Signed out hides a cached profile: the token may have been cleared by a 401.
@@ -80,6 +82,7 @@ class ProfileViewModel(
             visitDay = today.format(VisitDayFormat),
             visitYear = today.year.toString(),
             favoriteCount = favoriteCount,
+            sharedCount = sharedCount,
         )
     }
 }

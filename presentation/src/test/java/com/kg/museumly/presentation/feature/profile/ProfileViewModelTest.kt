@@ -100,4 +100,25 @@ class ProfileViewModelTest {
             assertEquals(ProfileEffect.OpenFavorites, awaitItem())
         }
     }
+
+    @Test
+    fun sharedClicked_emitsOpenShared() = runTest {
+        val vm = viewModel()
+        vm.effects.test {
+            vm.onIntent(ProfileIntent.SharedClicked)
+            assertEquals(ProfileEffect.OpenShared, awaitItem())
+        }
+    }
+
+    @Test
+    fun sharedCount_followsShareHistory() = runTest {
+        val vm = viewModel()
+        vm.state.test {
+            assertEquals(0, expectMostRecentItem().sharedCount)
+            artworks.markShared("met:1")
+            artworks.markShared("met:2")
+            artworks.markShared("met:1")
+            assertEquals(2, expectMostRecentItem().sharedCount)
+        }
+    }
 }

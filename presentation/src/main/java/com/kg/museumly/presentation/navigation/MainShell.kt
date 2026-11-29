@@ -3,8 +3,6 @@ package com.kg.museumly.presentation.navigation
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -32,10 +30,6 @@ import com.kg.museumly.presentation.feature.eras.ErasEffect
 import com.kg.museumly.presentation.feature.eras.ErasScreen
 import com.kg.museumly.presentation.feature.eras.ErasUiState
 import com.kg.museumly.presentation.feature.eras.ErasViewModel
-import com.kg.museumly.presentation.feature.favorites.FavoritesEffect
-import com.kg.museumly.presentation.feature.favorites.FavoritesScreen
-import com.kg.museumly.presentation.feature.favorites.FavoritesUIState
-import com.kg.museumly.presentation.feature.favorites.FavoritesViewModel
 import com.kg.museumly.presentation.feature.profile.ProfileEffect
 import com.kg.museumly.presentation.feature.profile.ProfilePage
 import com.kg.museumly.presentation.feature.profile.ProfileUiState
@@ -51,6 +45,8 @@ fun MainShell(
     onOpenEra: (Section, Era) -> Unit,
     onOpenAuth: () -> Unit,
     onShare: (Artwork) -> Unit,
+    onOpenFavorites: () -> Unit,
+    onOpenShared: () -> Unit,
 )
 {
     val tabNavController = rememberNavController()
@@ -100,37 +96,6 @@ fun MainShell(
                 )
             }
 
-            composable<FavoritesPage>(
-                enterTransition = {
-                    fadeIn(tween(450)) + scaleIn(initialScale = 0.94f, animationSpec = tween(450))
-                },
-                exitTransition = {
-                    fadeOut(tween(350)) + scaleOut(targetScale = 0.94f, animationSpec = tween(350))
-                },
-                popExitTransition = {
-                    fadeOut(tween(350)) + scaleOut(targetScale = 0.94f, animationSpec = tween(350))
-                },
-            )
-            {
-                val viewmodel : FavoritesViewModel = hiltViewModel()
-                val state : FavoritesUIState by viewmodel.uiState.collectAsStateWithLifecycle()
-                LaunchedEffect(Unit) {
-                    viewmodel.effects.collect { effect: FavoritesEffect ->
-                        when(effect)
-                        {
-                            is FavoritesEffect.OpenDetail -> {
-                                onOpenDetail(effect.artworkId)
-                            }
-                        }
-                    }
-                }
-                FavoritesScreen(
-                    state = state,
-                    onIntent = viewmodel::onIntent,
-                    onBack = { tabNavController.popBackStack() },
-                )
-            }
-
             composable<ErasPage>
             {
                 val viewmodel : ErasViewModel = hiltViewModel()
@@ -162,7 +127,8 @@ fun MainShell(
                     viewmodel.effects.collect { effect: ProfileEffect ->
                         when (effect) {
                             ProfileEffect.OpenSignIn -> onOpenAuth()
-                            ProfileEffect.OpenFavorites -> switchTab(tabNavController, FavoritesPage)
+                            ProfileEffect.OpenFavorites -> onOpenFavorites()
+                            ProfileEffect.OpenShared -> onOpenShared()
                         }
                     }
                 }
