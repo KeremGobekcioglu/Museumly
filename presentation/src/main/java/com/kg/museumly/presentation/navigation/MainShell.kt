@@ -36,7 +36,10 @@ import com.kg.museumly.presentation.feature.favorites.FavoritesEffect
 import com.kg.museumly.presentation.feature.favorites.FavoritesScreen
 import com.kg.museumly.presentation.feature.favorites.FavoritesUIState
 import com.kg.museumly.presentation.feature.favorites.FavoritesViewModel
+import com.kg.museumly.presentation.feature.profile.ProfileEffect
 import com.kg.museumly.presentation.feature.profile.ProfilePage
+import com.kg.museumly.presentation.feature.profile.ProfileUiState
+import com.kg.museumly.presentation.feature.profile.ProfileViewModel
 import com.kg.museumly.presentation.feature.scroll.presentation.ArtworkReelsScreen
 import com.kg.museumly.presentation.feature.scroll.presentation.ScrollUiState
 import com.kg.museumly.presentation.feature.scroll.presentation.ScrollViewModel
@@ -153,7 +156,20 @@ fun MainShell(
 
             composable<ProfilePage>
             {
-                ProfilePage()
+                val viewmodel: ProfileViewModel = hiltViewModel()
+                val state: ProfileUiState by viewmodel.state.collectAsStateWithLifecycle()
+                LaunchedEffect(Unit) {
+                    viewmodel.effects.collect { effect: ProfileEffect ->
+                        when (effect) {
+                            ProfileEffect.OpenSignIn -> onOpenAuth()
+                            ProfileEffect.OpenFavorites -> switchTab(tabNavController, FavoritesPage)
+                        }
+                    }
+                }
+                ProfilePage(
+                    state = state,
+                    onIntent = viewmodel::onIntent,
+                )
             }
         }
     }
