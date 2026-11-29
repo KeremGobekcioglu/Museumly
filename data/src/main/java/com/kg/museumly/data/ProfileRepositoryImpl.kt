@@ -32,8 +32,8 @@ class ProfileRepositoryImpl @Inject constructor(
             throw e
         } catch (e: HttpException) {
             Log.e(TAG, "/me failed: ${e.code()}")
-            // 401 already cleared the token in AuthInterceptor; 5xx may pass on retry.
-            return if (e.code() in 500..599) ApiResult.Failed(e) else ApiResult.Rejected("HTTP ${e.code()}")
+            // 401 already cleared the token in AuthInterceptor; 429 and 5xx may pass on retry.
+            return if (e.code() == 429 || e.code() in 500..599) ApiResult.Failed(e) else ApiResult.Rejected("HTTP ${e.code()}")
         } catch (e: IOException) {
             Log.e(TAG, "Network error on /me", e)
             return ApiResult.Failed(e)
