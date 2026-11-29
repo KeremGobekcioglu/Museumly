@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.kg.museumly.domain.model.Artwork
 import com.kg.museumly.domain.model.Section
+import com.kg.museumly.presentation.feature.scroll.presentation.components.BackChip
 import com.kg.museumly.presentation.feature.scroll.presentation.components.GalleryNotice
 import com.kg.museumly.presentation.feature.scroll.presentation.components.ReelsGutter
 import com.kg.museumly.presentation.feature.scroll.presentation.components.SectionPicker
@@ -36,6 +37,8 @@ fun FavoritesScreen(
     state: FavoritesUIState,
     onIntent: (FavoritesIntent) -> Unit,
     onBack: () -> Unit,
+    // Shared reuses this screen; only the empty message differs.
+    emptyNoun: String = "favorites",
 )
 {
     Column(
@@ -51,18 +54,25 @@ fun FavoritesScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            SectionPicker(
-                allLabel = "All Galleries",
-                selected = state.section,
-                onSectionSelected = {
-                    picked: Section? -> onIntent(FavoritesIntent.SectionPicked(picked))
-                },
-                // Lets a long section name shrink and wrap instead of
-                // pushing into the sort chip.
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .padding(end = 8.dp)
-            )
+            // Inner row takes the free space, so the sort chip stays pinned right.
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BackChip(onClick = onBack)
+                SectionPicker(
+                    allLabel = "All Galleries",
+                    selected = state.section,
+                    onSectionSelected = {
+                        picked: Section? -> onIntent(FavoritesIntent.SectionPicked(picked))
+                    },
+                    // Lets a long section name shrink and wrap instead of
+                    // pushing into the sort chip.
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(horizontal = 8.dp)
+                )
+            }
             SortChip(
                 newestFirst = state.newestFirst,
                 onClick = { onIntent(FavoritesIntent.SortToggled) }
@@ -81,6 +91,7 @@ fun FavoritesScreen(
             {
                 FavoritesEmpty(
                     section = state.section,
+                    noun = emptyNoun,
                     onBack = onBack,
                     modifier = Modifier.align(Alignment.Center))
             }
@@ -125,11 +136,12 @@ private fun FavoritesGrid(
 @Composable
 private fun FavoritesEmpty(
     section: Section?,
+    noun: String,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 )
 {
-    val message: String = if (section == null) "No favorites yet" else "No favorites in this section"
+    val message: String = if (section == null) "No $noun yet" else "No $noun in this section"
     GalleryNotice(
         title = message,
         body = "",

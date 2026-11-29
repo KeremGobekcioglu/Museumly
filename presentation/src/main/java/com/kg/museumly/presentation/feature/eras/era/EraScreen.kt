@@ -44,6 +44,7 @@ import com.kg.museumly.presentation.feature.eras.components.HeroParts
 import com.kg.museumly.presentation.feature.eras.components.eraSpan
 import com.kg.museumly.presentation.feature.eras.components.heroParts
 import com.kg.museumly.presentation.feature.scroll.presentation.TailState
+import com.kg.museumly.presentation.feature.scroll.presentation.components.BackChip
 import com.kg.museumly.presentation.feature.scroll.presentation.components.GalleryLoading
 import com.kg.museumly.presentation.feature.scroll.presentation.components.GalleryNotice
 import com.kg.museumly.presentation.feature.scroll.presentation.components.ReelsGutter
@@ -166,27 +167,6 @@ private fun EraHeader(era: Era, modifier: Modifier = Modifier) {
     Column(modifier = modifier) {
         Text(text = title, style = EraTitleStyle)
         Text(text = eraSpan(era), style = CaptionMetaStyle.copy(textAlign = TextAlign.Start))
-    }
-}
-
-/** Same outline as the picker and the favorites sort chip. */
-@Composable
-private fun BackChip(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        color = Color.Transparent,
-        border = BorderStroke(1.dp, TopBarChipOutline),
-        contentColor = Color.White,
-        shape = CircleShape
-    ) {
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-            contentDescription = "Back",
-            modifier = Modifier
-                .padding(8.dp)
-                .size(20.dp)
-        )
     }
 }
 
