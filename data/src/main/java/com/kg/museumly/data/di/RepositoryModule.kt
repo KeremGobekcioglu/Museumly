@@ -2,8 +2,10 @@ package com.kg.museumly.data.di
 
 import com.kg.museumly.data.ArtworkRepositoryImpl
 import com.kg.museumly.data.AuthRepositoryImpl
+import com.kg.museumly.data.ProfileRepositoryImpl
 import com.kg.museumly.domain.ArtworkRepository
 import com.kg.museumly.domain.AuthRepository
+import com.kg.museumly.domain.ProfileRepository
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -25,4 +27,10 @@ abstract class RepositoryModule
     abstract fun bindAuthRepository(
         impl: AuthRepositoryImpl
     ) : AuthRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindProfileRepository(
+        impl: ProfileRepositoryImpl
+    ) : ProfileRepository
 }

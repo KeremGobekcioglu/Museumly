@@ -2,6 +2,7 @@ package com.kg.museumly.data
 
 import com.kg.museumly.data.remote.museumly.MuseumlyApi
 import com.kg.museumly.domain.AuthTokenStoreInterface
+import com.kg.museumly.domain.ProfileRepository
 import io.mockk.mockk
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -33,7 +34,7 @@ class AuthRepositoryImplTest {
     }
 
     private fun repoWith(stored: String?): AuthRepositoryImpl {
-        return AuthRepositoryImpl(mockk<MuseumlyApi>(), FakeTokenStore(stored))
+        return AuthRepositoryImpl(mockk<MuseumlyApi>(), FakeTokenStore(stored), mockk<ProfileRepository>())
     }
 
     @Test
