@@ -25,11 +25,24 @@ sequenceDiagram
   ProfileRepositoryImpl->>Backend: GET /me (AuthInterceptor adds Bearer)
   ProfileRepositoryImpl->>ProfileStore: save(profile)
   ProfileStore-->>ProfileViewModel: profile flow
-  AuthTokenStore-->>ProfileViewModel: isSignedIn flow
+  AuthTokenStore-->>ProfileViewModel: isSignedIn (mapped by AuthRepositoryImpl)
 ```
 
 The backend only changes name/photo at sign-in, so `/me` is fetched after login and once each time the profile tab opens.
-The cached profile is shown only while `isSignedIn` is true; a 401 anywhere clears the token (`AuthInterceptor`) and the ticket goes back to "Day ticket".
+A rejected `/me` during login signs out again and reports failure; a network, 429 or 5xx failure keeps the login.
+The cached profile is shown only while `isSignedIn` is true. Sign out (profile page) clears token and cached profile; Room data stays.
+
+### Token and 401
+
+```mermaid
+flowchart LR
+  Store[(AuthTokenStore)] --> Interceptor[AuthInterceptor]
+  Interceptor -->|/auth/ and /met/| Plain[send without token]
+  Interceptor -->|any stored token| Bearer[send Bearer]
+  Bearer -->|401| Clear[clearIf]
+  Clear --> Store
+  Store --> SignedIn[isSignedIn: isJwtUsable] --> UI[Profile ticket, sign-in sheet]
+```
 
 ### Share history
 
@@ -50,6 +63,12 @@ Same shape as favorites: one Room row per artwork, re-sharing bumps `sharedAt` s
 
 | date | decision | why | alternatives |
 |---|---|---|---|
+| 2026-11-30 | The expiry rule is `isJwtUsable` in `JwtExpiry.kt`, used only by `isSignedIn` | One tested place for the `exp` check | Private function in `AuthRepositoryImpl` |
+| 2026-11-30 | `clearIf(token)` compares and removes in one DataStore edit | A concurrent login can't be wiped | Read, compare, then `clear()` (race) |
+| 2026-11-30 | Interceptor skips `/met/` like `/auth/` | The feed must never sign the user out | Send everywhere |
+| 2026-11-30 | Token always sent; server is the authority, client `exp` check is display only | A wrong clock must not delete a good token | Drop expired tokens in the interceptor; OkHttp `Authenticator` |
+| 2026-11-30 | Login fails and signs out if `/me` is rejected; `Failed` still succeeds (replaces the 2026-11-29 rule) | No half-signed-in state, no false success | Always succeed once the token is saved |
+| 2026-11-30 | Sign-out row on Profile, no confirmation | Favorites stay on the phone, nothing is lost | Confirm dialog; inside Settings |
 | 2026-11-30 | Favorites and Shared live in the outer NavHost, not the tab shell | Opened from Profile coupons, not tabs: full screen like Detail, back returns to Profile | Keep inside MainShell (navbar shown, no tab highlighted) |
 | 2026-11-30 | Count a share on button tap, not on send | `ACTION_SEND` can't confirm a send; one call site | Record on `ShareResult.Success` (needs id in `ShareContent`, still not a real send) |
 | 2026-11-30 | Shared list reuses favorites state/screen; DB v9 via destructive fallback | Identical behaviour, no second grid to maintain; no real users yet | Own screen copy; real Migration 8→9 |
