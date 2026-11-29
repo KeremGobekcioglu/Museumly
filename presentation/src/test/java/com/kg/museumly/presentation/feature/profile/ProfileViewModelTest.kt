@@ -7,9 +7,11 @@ import com.kg.museumly.domain.ProfileRepository
 import com.kg.museumly.domain.model.UserProfile
 import com.kg.museumly.presentation.testutil.FakeArtworkRepository
 import com.kg.museumly.presentation.testutil.MainDispatcherRule
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
@@ -108,6 +110,16 @@ class ProfileViewModelTest {
             vm.onIntent(ProfileIntent.SharedClicked)
             assertEquals(ProfileEffect.OpenShared, awaitItem())
         }
+    }
+
+    @Test
+    fun signOutClicked_signsOut() = runTest {
+        coEvery { authRepository.signOut() } just Runs
+        val vm = viewModel()
+
+        vm.onIntent(ProfileIntent.SignOutClicked)
+
+        coVerify(exactly = 1) { authRepository.signOut() }
     }
 
     @Test

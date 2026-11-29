@@ -67,6 +67,9 @@ fun ProfilePage(
             onSharedClick = { onIntent(ProfileIntent.SharedClicked) },
         )
         SettingsRow(onClick = {})
+        if (state.isSignedIn) {
+            SignOutRow(onClick = { onIntent(ProfileIntent.SignOutClicked) })
+        }
     }
 }
 
@@ -100,5 +103,32 @@ private fun SettingsRow(
             modifier = Modifier.weight(1f),
         )
         ChevronMark(color = TicketInk)
+    }
+}
+
+// No chevron: it acts at once instead of opening a screen.
+@Composable
+private fun SignOutRow(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+)
+{
+    val shape: RoundedCornerShape = RoundedCornerShape(16.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .clip(shape)
+            .background(TicketPaper)
+            .border(width = 1.dp, color = BubbleBorder, shape = shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Sign out",
+            fontSize = 15.sp,
+            color = TicketInk,
+        )
     }
 }

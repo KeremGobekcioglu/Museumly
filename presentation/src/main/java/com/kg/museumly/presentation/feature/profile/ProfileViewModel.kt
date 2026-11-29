@@ -28,7 +28,7 @@ private val VisitDayFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("d M
 
 @HiltViewModel
 class ProfileViewModel(
-    authRepository: AuthRepository,
+    private val authRepository: AuthRepository,
     private val profileRepository: ProfileRepository,
     artworkRepository: ArtworkRepository,
     private val clock: Clock,
@@ -65,6 +65,11 @@ class ProfileViewModel(
             ProfileIntent.SignInClicked -> _effects.trySend(ProfileEffect.OpenSignIn)
             ProfileIntent.FavoritesClicked -> _effects.trySend(ProfileEffect.OpenFavorites)
             ProfileIntent.SharedClicked -> _effects.trySend(ProfileEffect.OpenShared)
+            ProfileIntent.SignOutClicked -> {
+                viewModelScope.launch {
+                    authRepository.signOut()
+                }
+            }
         }
     }
 

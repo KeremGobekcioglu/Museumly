@@ -17,6 +17,7 @@ sealed interface ProfileIntent {
     data object SignInClicked : ProfileIntent
     data object FavoritesClicked : ProfileIntent
     data object SharedClicked : ProfileIntent
+    data object SignOutClicked : ProfileIntent
 }
 
 sealed interface ProfileEffect {
