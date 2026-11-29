@@ -98,8 +98,7 @@ object NetworkModule
     }
 
 
-    // The backend client: same token and 401 handling as every backend call.
-// /met ignores the token server-side, so carrying it is harmless.
+    // Uses the backend client, but AuthInterceptor skips /met/: no token, no 401 handling.
     @Provides @Singleton
     fun provideMetBackendApi(
         @MuseumlyHttpClient okHttpClient: OkHttpClient,

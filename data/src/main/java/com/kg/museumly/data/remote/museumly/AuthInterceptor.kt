@@ -13,7 +13,9 @@ class AuthInterceptor @Inject constructor(
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val original : Request = chain.request()
-        if(original.url.encodedPath.startsWith("/auth/"))
+        val path: String = original.url.encodedPath
+        // Neither route needs the token, so a 401 there must not sign the user out.
+        if(path.startsWith("/auth/") || path.startsWith("/met/"))
         {
             return chain.proceed(original)
         }
@@ -22,7 +24,9 @@ class AuthInterceptor @Inject constructor(
             authTokenStore.token.first()
         }
         if(token == null)
+        {
             return chain.proceed(original)
+        }
 
         val authorized: Request = original.newBuilder()
             .header("Authorization" , "Bearer $token")
@@ -31,11 +35,7 @@ class AuthInterceptor @Inject constructor(
         if(response.code == 401)
         {
             runBlocking {
-                val current: String? = authTokenStore.token.first()
-                if(current == token)
-                {
-                    authTokenStore.clear()
-                }
+                authTokenStore.clearIf(token)
             }
         }
         return response

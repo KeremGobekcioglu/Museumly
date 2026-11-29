@@ -40,4 +40,13 @@ class AuthTokenStore @Inject constructor(
         }
     }
 
+    override suspend fun clearIf(expected: String) {
+        context.authStore.edit {
+            prefs: MutablePreferences ->
+                if (prefs[accessToken] == expected) {
+                    prefs.remove(accessToken)
+                }
+        }
+    }
+
 }
