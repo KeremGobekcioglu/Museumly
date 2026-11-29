@@ -43,6 +43,13 @@ interface ArtworkRepository {
 
     suspend fun favoritesCount() : Int
 
+    /** Artworks the user tapped Share on, most recently shared first. */
+    fun getShared(section: Section?) : Flow<List<Artwork>>
+
+    fun getSharedIds() : Flow<Set<String>>
+
+    suspend fun markShared(id: String)
+
     suspend fun rememberAspectRatio(id: String, ratio: Float)
 
     /** The works the timeline slides through, oldest first. Empty until loaded once. */

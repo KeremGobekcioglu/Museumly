@@ -28,6 +28,8 @@ class FakeArtworkRepository : ArtworkRepository {
     // Keyed by Section?, null = all sections, matching getFavorites(null).
     private val favoritesFlows: MutableMap<Section?, MutableStateFlow<List<Artwork>>> = HashMap()
     private val favoriteIds: MutableStateFlow<Set<String>> = MutableStateFlow(emptySet())
+    private val sharedFlows: MutableMap<Section?, MutableStateFlow<List<Artwork>>> = HashMap()
+    val sharedIds: MutableStateFlow<Set<String>> = MutableStateFlow(emptySet())
 
     var countValue: Int = 0
     var loadMoreOutcome: LoadOutcome = LoadOutcome.Loaded
@@ -114,6 +116,26 @@ class FakeArtworkRepository : ArtworkRepository {
 
     override suspend fun favoritesCount(): Int {
         return 0
+    }
+
+    private fun sharedFlowFor(section: Section?): MutableStateFlow<List<Artwork>> {
+        return sharedFlows.getOrPut(section) { MutableStateFlow(emptyList()) }
+    }
+
+    fun setShared(items: List<Artwork>, section: Section? = null) {
+        sharedFlowFor(section).value = items
+    }
+
+    override fun getShared(section: Section?): Flow<List<Artwork>> {
+        return sharedFlowFor(section)
+    }
+
+    override fun getSharedIds(): Flow<Set<String>> {
+        return sharedIds
+    }
+
+    override suspend fun markShared(id: String) {
+        sharedIds.value = sharedIds.value + id
     }
 
     private val timelineStopsFlow: MutableStateFlow<List<TimelineStop>> = MutableStateFlow(emptyList())

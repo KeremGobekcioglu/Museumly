@@ -8,6 +8,7 @@ import com.kg.museumly.data.local.ProviderCursorDao
 import com.kg.museumly.data.local.detail.ArtworkDetailDao
 import com.kg.museumly.data.local.favorites.FavoritesDao
 import com.kg.museumly.data.local.placement.PlacementDao
+import com.kg.museumly.data.local.shared.SharedDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -65,5 +66,11 @@ object DatabaseModule {
     fun providePlacementDao(db: MuseumDatabase) : PlacementDao
     {
         return db.placementDao()
+    }
+
+    @Provides
+    fun provideSharedDao(db: MuseumDatabase) : SharedDao
+    {
+        return db.sharedDao()
     }
 }

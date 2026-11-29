@@ -16,6 +16,8 @@ import com.kg.museumly.data.local.favorites.FavoriteEntity
 import com.kg.museumly.data.local.favorites.FavoritesDao
 import com.kg.museumly.data.local.placement.PlacementDao
 import com.kg.museumly.data.local.placement.PlacementEntity
+import com.kg.museumly.data.local.shared.SharedDao
+import com.kg.museumly.data.local.shared.SharedEntity
 import com.kg.museumly.domain.ArtworkProvider
 import com.kg.museumly.domain.ArtworkRepository
 import com.kg.museumly.domain.LoadOutcome
@@ -87,7 +89,8 @@ class ArtworkRepositoryImpl @Inject constructor(
     private val seedSource: SeedSource,
     private val turnSource: ProviderTurnSource,
     private val favoritesDao: FavoritesDao,
-    private val placementDao: PlacementDao
+    private val placementDao: PlacementDao,
+    private val sharedDao: SharedDao
 ) : ArtworkRepository {
     private companion object {
         // callTimeout (NetworkModule) bounds a single HTTP call. fetchPage
@@ -437,6 +440,20 @@ class ArtworkRepositoryImpl @Inject constructor(
 
     override suspend fun favoritesCount(): Int {
         return favoritesDao.count()
+    }
+
+    override fun getShared(section: Section?): Flow<List<Artwork>> {
+        return sharedDao.getShared(section?.id).map { rows: List<ArtworkEntity> ->
+            rows.map(ArtworkMapper::toDomain)
+        }
+    }
+
+    override fun getSharedIds(): Flow<Set<String>> {
+        return sharedDao.observeSharedIds().map { it.toSet() }
+    }
+
+    override suspend fun markShared(id: String) {
+        sharedDao.insert(SharedEntity(id, System.currentTimeMillis()))
     }
 
     override suspend fun rememberAspectRatio(id: String, ratio: Float) {
