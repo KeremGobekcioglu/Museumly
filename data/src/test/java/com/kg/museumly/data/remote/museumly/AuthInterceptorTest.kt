@@ -15,6 +15,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
+import java.util.Base64
 
 private class FakeAuthTokenStore(initial: String?) : AuthTokenStoreInterface
 {
@@ -27,7 +28,22 @@ private class FakeAuthTokenStore(initial: String?) : AuthTokenStoreInterface
     override suspend fun clear() {
         state.value = null
     }
+
+    override suspend fun clearIf(expected: String) {
+        state.compareAndSet(expected, null)
+    }
 }
+
+private fun tokenWithExp(exp: Long): String {
+    val encoder: Base64.Encoder = Base64.getUrlEncoder().withoutPadding()
+    val header: String = encoder.encodeToString("""{"alg":"none"}""".toByteArray())
+    val payload: String = encoder.encodeToString("""{"exp":$exp}""".toByteArray())
+    return "$header.$payload.sig"
+}
+
+// Year 2100 and 2101: two realistic, different tokens.
+private val VALID_TOKEN: String = tokenWithExp(4102444800L)
+private val NEWER_TOKEN: String = tokenWithExp(4133980800L)
 
 class AuthInterceptorTest
 {
@@ -62,12 +78,24 @@ class AuthInterceptorTest
     @Test
     fun storedTokenIsSentAsBearerHeader()
     {
-        val store = FakeAuthTokenStore("abc")
+        val store = FakeAuthTokenStore(VALID_TOKEN)
         server.enqueue(MockResponse().setResponseCode(200))
 
         call(store,"/me")
         val recorded : RecordedRequest = server.takeRequest()
-        assertEquals("Bearer abc", recorded.getHeader("Authorization"))
+        assertEquals("Bearer $VALID_TOKEN", recorded.getHeader("Authorization"))
+    }
+
+    @Test
+    fun metPathGetsNoHeaderAndItsUnauthorizedKeepsTheToken() {
+        val store: FakeAuthTokenStore = FakeAuthTokenStore(VALID_TOKEN)
+        server.enqueue(MockResponse().setResponseCode(401))
+
+        call(store, "/met/artworks?department=11")
+
+        val recorded: RecordedRequest = server.takeRequest()
+        assertNull(recorded.getHeader("Authorization"))
+        assertEquals(VALID_TOKEN, store.state.value)
     }
 
     @Test
@@ -83,19 +111,19 @@ class AuthInterceptorTest
 
     @Test
     fun authPathGetsNoHeaderAndItsUnauthorizedKeepsTheToken() {
-        val store: FakeAuthTokenStore = FakeAuthTokenStore("abc")
+        val store: FakeAuthTokenStore = FakeAuthTokenStore(VALID_TOKEN)
         server.enqueue(MockResponse().setResponseCode(401))
 
         call(store, "/auth/google")
 
         val recorded: RecordedRequest = server.takeRequest()
         assertNull(recorded.getHeader("Authorization"))
-        assertEquals("abc", store.state.value)
+        assertEquals(VALID_TOKEN, store.state.value)
     }
 
     @Test
     fun unauthorizedOnProtectedPathClearsTheToken() {
-        val store: FakeAuthTokenStore = FakeAuthTokenStore("abc")
+        val store: FakeAuthTokenStore = FakeAuthTokenStore(VALID_TOKEN)
         server.enqueue(MockResponse().setResponseCode(401))
 
         call(store, "/me")
@@ -105,17 +133,17 @@ class AuthInterceptorTest
 
     @Test
     fun unauthorizedForAnOldTokenKeepsTheNewOne() {
-        val store: FakeAuthTokenStore = FakeAuthTokenStore("old")
+        val store: FakeAuthTokenStore = FakeAuthTokenStore(VALID_TOKEN)
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 // The user signs in again while this request is still in flight.
-                store.state.value = "new"
+                store.state.value = NEWER_TOKEN
                 return MockResponse().setResponseCode(401)
             }
         }
 
         call(store, "/me")
 
-        assertEquals("new", store.state.value)
+        assertEquals(NEWER_TOKEN, store.state.value)
     }
 }

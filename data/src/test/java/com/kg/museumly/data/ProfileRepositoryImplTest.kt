@@ -27,7 +27,7 @@ import java.time.Instant
 
 /**
  * Protects /me handling: a success is mapped and cached, a failure keeps the old cache,
- * and 4xx vs 5xx/IO map to Rejected vs Failed. Robolectric because the repo calls android.util.Log.
+ * and other 4xx vs 429/5xx/IO map to Rejected vs Failed. Robolectric because the repo calls android.util.Log.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -92,6 +92,12 @@ class ProfileRepositoryImplTest {
     @Test
     fun refresh_500_isFailed() = runTest {
         val api: MuseumlyApi = mockk { coEvery { getMe() } throws httpError(500) }
+        assertTrue(ProfileRepositoryImpl(api, FakeProfileStore(null)).refresh() is ApiResult.Failed)
+    }
+
+    @Test
+    fun refresh_429_isFailed() = runTest {
+        val api: MuseumlyApi = mockk { coEvery { getMe() } throws httpError(429) }
         assertTrue(ProfileRepositoryImpl(api, FakeProfileStore(null)).refresh() is ApiResult.Failed)
     }
 

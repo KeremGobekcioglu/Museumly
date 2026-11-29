@@ -8,6 +8,14 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import java.util.Base64
 
+fun isJwtUsable(token: String, nowSeconds: Long): Boolean {
+    val exp: Long? = readJwtExpiry(token)
+    if (exp == null) {
+        return false
+    }
+    return nowSeconds < exp
+}
+
 /**
  * Reads the exp claim (seconds since epoch) from a JWT without verifying it.
  * Returns null when the token is not a readable JWT or has no exp.

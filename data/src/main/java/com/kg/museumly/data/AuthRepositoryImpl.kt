@@ -1,13 +1,15 @@
 package com.kg.museumly.data
 
 import android.util.Log
-import com.kg.museumly.data.local.readJwtExpiry
+import com.kg.museumly.data.local.isJwtUsable
 import com.kg.museumly.data.remote.museumly.GoogleLoginRequest
 import com.kg.museumly.data.remote.museumly.LoginResponse
 import com.kg.museumly.data.remote.museumly.MuseumlyApi
+import com.kg.museumly.domain.ApiResult
 import com.kg.museumly.domain.AuthRepository
 import com.kg.museumly.domain.AuthTokenStoreInterface
 import com.kg.museumly.domain.ProfileRepository
+import com.kg.museumly.domain.model.UserProfile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import retrofit2.HttpException
@@ -31,8 +33,12 @@ class AuthRepositoryImpl @Inject constructor(
      * - clear() removes the key, so token emits null and isSignedIn emits false.
      * - The nav graph, the favorites prompt and profile all collect this one flow. Nobody sets a boolean by hand.
      */
-    override val isSignedIn: Flow<Boolean> = authTokenStore.token.map {
-        token: String? -> isTokenUsable(token)
+    override val isSignedIn: Flow<Boolean> = authTokenStore.token.map { token: String? ->
+        if (token == null) {
+            return@map false
+        }
+        val nowSeconds: Long = System.currentTimeMillis() / 1000
+        return@map isJwtUsable(token, nowSeconds)
     }
     override suspend fun loginWithGoogle(idToken: String): Boolean {
         val response : LoginResponse = try {
@@ -47,21 +53,18 @@ class AuthRepositoryImpl @Inject constructor(
         // Drop the previous account's cached profile before the new token is live.
         profileRepository.clear()
         authTokenStore.save(response.accessToken)
-        // The backend updates name/photo on every sign-in, so fetch now. A failed /me doesn't fail the login.
-        profileRepository.refresh()
+        // The backend updates name/photo on every sign-in, so fetch now.
+        val refreshed: ApiResult<UserProfile> = profileRepository.refresh()
+        // Rejected won't fix itself, so don't stay half signed in. Failed keeps the good token.
+        if (refreshed is ApiResult.Rejected) {
+            signOut()
+            return false
+        }
         return true
     }
 
     override suspend fun signOut() {
         authTokenStore.clear()
         profileRepository.clear()
-    }
-    private fun isTokenUsable(token: String?) : Boolean
-    {
-        if(token == null) return false
-        val exp: Long = readJwtExpiry(token) ?: return false
-
-        val nowSeconds: Long = System.currentTimeMillis() / 1000
-        return nowSeconds < exp
     }
 }
