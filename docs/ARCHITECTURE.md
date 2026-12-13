@@ -9,10 +9,24 @@ flowchart LR
 ```
 
 - **domain**: pure Kotlin. Models (`Artwork`, `UserProfile`) and interfaces (`ArtworkRepository`, `AuthRepository`, `ProfileRepository`, store interfaces).
-- **data**: Retrofit APIs (Museumly backend, Cleveland), Room, DataStore stores, repository implementations, Hilt bindings.
+- **data**: Retrofit APIs (Museumly backend only), Room, DataStore stores, repository implementations, Hilt bindings.
 - **presentation**: Compose screens + Hilt ViewModels. Screens are stateless (`state`, `onIntent`); ViewModels send one-off `Effect`s for navigation.
 
 ## Main flows
+
+### Artwork lists
+
+```mermaid
+flowchart LR
+  API["GET /artwork-lists/{id}[/eras/{era}]?after|before"] --> Mapper[BackendArtworkMapper]
+  Mapper --> Repo[ArtworkRepositoryImpl] --> Room[(artworks + placements at server positions)]
+  Room --> Flow[feed / artworks Flow] --> VM[Scroll / Era ViewModel] --> Pager
+  VM -->|near end: loadMore, near top: loadBefore| Repo
+```
+
+One list is one `listKey`. Paging uses the first or last held position, never `last + 1`.
+The feed saves the position of the work on screen and reopens 2 works before it.
+"List finished" lives in memory only, so works the server appends show up after a restart.
 
 ### Sign-in and profile
 
@@ -37,7 +51,7 @@ The cached profile is shown only while `isSignedIn` is true. Sign out (profile p
 ```mermaid
 flowchart LR
   Store[(AuthTokenStore)] --> Interceptor[AuthInterceptor]
-  Interceptor -->|/auth/ and /met/| Plain[send without token]
+  Interceptor -->|/auth/, /artwork-lists/, /artworks/| Plain[send without token]
   Interceptor -->|any stored token| Bearer[send Bearer]
   Bearer -->|401| Clear[clearIf]
   Clear --> Store
@@ -63,6 +77,11 @@ Same shape as favorites: one Room row per artwork, re-sharing bumps `sharedAt` s
 
 | date | decision | why | alternatives |
 |---|---|---|---|
+| 2026-12-14 | All lists come from the backend, paged by server position; Cleveland client, rotation and cursors removed | One source, one order, resumable anywhere | Keep provider rotation |
+| 2026-12-14 | Real Migration 9→10 and a one-time DataStore cleanup | Old positions are wrong, favorites and shared must survive | Destructive version bump |
+| 2026-12-14 | The landing work is not saved until the user moves | Reopening 2 back would otherwise drift 2 per launch | Save every page shown |
+| 2026-12-14 | No stored end-of-list flag | It would hide appended works | `list_ends` table |
+| 2026-12-14 | Highlights is a feed row only; `sectionId = featured` until a real section loads the work | Membership depends on scroll depth | Filter in Favorites/Shared |
 | 2026-11-30 | The expiry rule is `isJwtUsable` in `JwtExpiry.kt`, used only by `isSignedIn` | One tested place for the `exp` check | Private function in `AuthRepositoryImpl` |
 | 2026-11-30 | `clearIf(token)` compares and removes in one DataStore edit | A concurrent login can't be wiped | Read, compare, then `clear()` (race) |
 | 2026-11-30 | Interceptor skips `/met/` like `/auth/` | The feed must never sign the user out | Send everywhere |
