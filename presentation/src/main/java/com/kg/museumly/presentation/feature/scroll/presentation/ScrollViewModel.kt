@@ -12,6 +12,7 @@ import com.kg.museumly.domain.LoadOutcome
 import com.kg.museumly.domain.NetworkMonitor
 import com.kg.museumly.domain.SignInPromptSourceInterface
 import com.kg.museumly.domain.model.Artwork
+import com.kg.museumly.domain.model.PlacedArtwork
 import com.kg.museumly.domain.model.Section
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -70,19 +71,27 @@ class ScrollViewModel @Inject constructor(
 
     private companion object {
         const val MIN_RETRY_VISIBLE_MS: Long = 600
+        // Load the earlier page when the pager is this close to the first held work.
+        const val LOAD_BEFORE_AT: Int = 5
+        // Reopen this many works early: "ah, I was here", with images already prefetched.
+        const val RECAP_WORKS: Int = 2
     }
 
     private var loadJob: Job? = null
+    private var beforeJob: Job? = null
+    private var beforeFailed: Boolean = false
+    // The work the feed reopened on, until the user moves off it.
+    private var landedOn: Int? = null
     private val tail = MutableStateFlow<TailState>(TailState.Loading)
     private val initialPage = MutableStateFlow<Pair<Section, Int>?>(null)
     private val section = MutableStateFlow<Section?>(null)
     private val showSignInSheet = MutableStateFlow(false)
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val feed: Flow<Pair<Section, List<Artwork>>> = section
+    private val feed: Flow<Pair<Section, List<PlacedArtwork>>> = section
         .filterNotNull()
         .flatMapLatest { current: Section ->
-            repository.artworks(current).map { list: List<Artwork> ->
+            repository.feed(current).map { list: List<PlacedArtwork> ->
                 Pair(current, list)
             }
         }
@@ -92,7 +101,7 @@ class ScrollViewModel @Inject constructor(
         tail,
         networkMonitor.isOnline,
         repository.getFavoritesIds()
-    ) { feedValue: Pair<Section, List<Artwork>>, page: Pair<Section, Int>?, tailState: TailState, online: Boolean, favorites: Set<String> ->
+    ) { feedValue: Pair<Section, List<PlacedArtwork>>, page: Pair<Section, Int>?, tailState: TailState, online: Boolean, favorites: Set<String> ->
         val feedSection: Section = feedValue.first
         var matchedPage: Int? = null
         if (page != null && page.first == feedSection) {
@@ -100,7 +109,8 @@ class ScrollViewModel @Inject constructor(
         }
         ScrollUiState(
             section = feedSection,
-            artworks = feedValue.second,
+            artworks = feedValue.second.map { it.artwork },
+            positions = feedValue.second.map { it.position },
             initialPage = matchedPage,
             tail = tailState,
             isOnline = online,
@@ -134,6 +144,10 @@ class ScrollViewModel @Inject constructor(
                         Log.d("VM", "back online, retrying")
                         loadMore()
                     }
+                    if (online && beforeFailed) {
+                        beforeFailed = false
+                        loadBefore()
+                    }
                 }
         }
     }
@@ -146,40 +160,56 @@ class ScrollViewModel @Inject constructor(
             // First run: onboarding already started this section's first load.
             // Join it, so the count below sees its rows and no second load starts.
             feedWarmup.awaitIfRunning()
-            // Count first: the saved frontier can outlive Room's rows
-            // (a schema bump wipes Room but keeps DataStore).
-            // Ask the database directly. A Flow's first emission can't tell
-            // "empty because loading" from "empty because empty" — a count query can.
-            val existing: Int = repository.count(target)
-            val stored: Int = positionStore.getFrontier(target)
-            var start: Int = stored - 2
-            if (start > existing - 1) {
-                start = existing - 1        // never past the last artwork
-            }
-            if (start < 0) {
-                start = 0                   // also covers existing == 0
-            }
-            initialPage.value = Pair(target, start)
-
-            // Start the landing page's image now, before the pager is even
-            // composed. By the time AsyncImage asks for it, it's in the memory
-            // cache, so the page draws with its image instead of empty.
-            val landing: Artwork? = repository.artworks(target).first().getOrNull(start)
-            if (landing != null) {
-                prefetch(listOf(landing.imageUrl))
-            }
-
-            if (existing == 0) {
-                loadMore()
-            } else {
-                // Cache already has data and nothing is pending. Without this,
-                // tail stays stuck at its Loading default and the tail
-                // placeholder page would spin forever with no fetch in flight.
+            // With nothing stored, loadMore resumes at the saved position and
+            // places the pager once the works are in.
+            if (placeStart(target)) {
+                // Nothing pending; without this the tail would spin forever.
                 tail.value = TailState.Idle
+            } else {
+                loadMore()
             }
-
         }
     }
+
+    /**
+     * Points the pager just before the saved work. False if the list is empty.
+     * Positions have gaps, so it looks for the first one at or past the saved one.
+     */
+    private suspend fun placeStart(target: Section): Boolean {
+        val items: List<PlacedArtwork> = repository.feed(target).first()
+        if (items.isEmpty()) {
+            return false
+        }
+        val saved: Int = positionStore.getFrontier(target)
+        var found: Int = items.indexOfFirst { it.position >= saved }
+        if (found < 0) {
+            found = items.lastIndex
+        }
+        val start: Int = maxOf(found - RECAP_WORKS, 0)
+        // Before the pager is composed, so the landing page has its image.
+        prefetch(listOf(items[start].artwork.imageUrl))
+        landedOn = items[start].position
+        initialPage.value = Pair(target, start)
+        return true
+    }
+
+    private fun loadBefore() {
+        if (beforeJob?.isActive == true) {
+            return
+        }
+        val target: Section = section.value ?: return
+        beforeJob = viewModelScope.launch {
+            val outcome: LoadOutcome = try {
+                repository.loadBefore(target)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LoadOutcome.Failed(e.message ?: "Couldn't load earlier artworks")
+            }
+            beforeFailed = outcome is LoadOutcome.Failed
+        }
+    }
+
     fun setFavorite(artworkId: String, isFavorite: Boolean)
     {
         viewModelScope.launch {
@@ -210,6 +240,9 @@ class ScrollViewModel @Inject constructor(
         }
 
         loadJob?.cancel()              // an Asia load in flight is Asia's business now
+        beforeJob?.cancel()
+        beforeFailed = false
+        landedOn = null
         initialPage.value = null       // pager must not build until the new page is known
         tail.value = TailState.Loading
         section.value = target
@@ -266,13 +299,18 @@ class ScrollViewModel @Inject constructor(
             } else {
                 next = runLoad(target)
             }
+            // The first works of an empty list just arrived.
+            if (initialPage.value?.first != target) {
+                placeStart(target)
+            }
             tail.value = next
         }
     }
 
     private suspend fun runLoad(target: Section): TailState {
         return try {
-            when (val outcome = repository.loadMore(target)) {
+            val resumeAt: Int = positionStore.getFrontier(target)
+            when (val outcome = repository.loadMore(target, resumeAt = resumeAt)) {
                 LoadOutcome.Loaded -> TailState.Idle
                 LoadOutcome.Exhausted -> TailState.Exhausted
                 is LoadOutcome.Failed -> TailState.Failed(outcome.reason)
@@ -286,8 +324,18 @@ class ScrollViewModel @Inject constructor(
 
     fun onPageChanged(page: Int) {
         val shown = uiState.value.section ?: return
-        viewModelScope.launch {
-            positionStore.setFrontier(shown, page)
+        // The saved position is the work on screen; the loading page has none.
+        // Not the landing work: it is 2 back, so saving it would drift every launch.
+        val position: Int? = uiState.value.positions.getOrNull(page)
+        if (position != null && position != landedOn) {
+            landedOn = null
+            viewModelScope.launch {
+                positionStore.setFrontier(shown, position)
+            }
+        }
+        // A failed load waits until the user is back at the very top.
+        if (page <= LOAD_BEFORE_AT && (!beforeFailed || page == 0)) {
+            loadBefore()
         }
 
         val artworks = uiState.value.artworks

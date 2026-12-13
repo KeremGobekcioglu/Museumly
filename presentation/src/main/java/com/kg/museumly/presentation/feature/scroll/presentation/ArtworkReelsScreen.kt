@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -217,6 +216,7 @@ private fun ReelsPager(
             pageCount = { state.artworks.size + 1 /*loading page*/ }
         )
 
+        // The list can grow at the front too, so this is keyed on both ends.
         LaunchedEffect(pagerState.currentPage, state.artworks.size) {
             onPageChanged(pagerState.currentPage)
         }
@@ -225,6 +225,9 @@ private fun ReelsPager(
             VerticalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
+                // Keeps the same work on screen when earlier ones are prepended.
+                // The loading page is keyed by index so appends don't drag the user along.
+                key = { page -> state.artworks.getOrNull(page)?.id ?: "tail-$page" },
             ) { page ->
                 if (page < state.artworks.size) {
                     val artwork = state.artworks.getOrNull(page)
@@ -265,8 +268,8 @@ private fun ReelsPager(
 
             if (pagerState.currentPage < state.artworks.size) {
                 PageCounter(
-                    pagerState = pagerState,
-                    total = state.artworks.size,
+                    position = state.positions.getOrElse(pagerState.currentPage) { 0 },
+                    lastPosition = state.positions.lastOrNull() ?: 0,
                     isComplete = state.tail == TailState.Exhausted,
                     modifier = Modifier.align(Alignment.TopEnd),
                 )
@@ -277,20 +280,19 @@ private fun ReelsPager(
 
 /**
  * The pill's partner on the right of the top bar: same height, same
- * hairline outline. Until the section is exhausted the loaded count isn't the
- * section's size — it grows with every batch — so the total stays ∞ until
- * it's real. Tabular figures keep it from shifting sideways at 9 → 10.
+ * hairline outline. It shows server positions, which can skip numbers. The
+ * total stays ∞ until the end is reached, then it is the last position. Tabular figures keep it from shifting sideways at 9 → 10.
  */
 @Composable
 private fun PageCounter(
-    pagerState: PagerState,
-    total: Int,
+    position: Int,
+    lastPosition: Int,
     isComplete: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val totalLabel: String = if (isComplete) total.toString() else "∞"
+    val totalLabel: String = if (isComplete) lastPosition.toString() else "∞"
     Text(
-        text = "${pagerState.currentPage + 1} / $totalLabel",
+        text = "$position / $totalLabel",
         color = Color.White,
         style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
         modifier = modifier

@@ -12,14 +12,13 @@ import com.kg.museumly.data.local.shared.SharedDao
 import com.kg.museumly.data.local.shared.SharedEntity
 
 @Database(
-    entities = [ArtworkEntity::class , ProviderCursor::class, ArtworkDetailEntity::class, FavoriteEntity::class, PlacementEntity::class, SharedEntity::class],
-    version = 9,
+    entities = [ArtworkEntity::class , ArtworkDetailEntity::class, FavoriteEntity::class, PlacementEntity::class, SharedEntity::class],
+    version = 10,
     exportSchema = true
 )
 abstract class MuseumDatabase : RoomDatabase()
 {
     abstract fun artworkDao() : ArtworkDao
-    abstract fun cursorDao() : ProviderCursorDao
     abstract fun artworkDetailDao() : ArtworkDetailDao
 
     abstract fun favoritesDao() : FavoritesDao

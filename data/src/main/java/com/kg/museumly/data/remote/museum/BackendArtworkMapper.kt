@@ -1,18 +1,16 @@
-package com.kg.museumly.data.remote.met
+package com.kg.museumly.data.remote.museum
 
+import com.kg.museumly.data.remote.cleveland.ClevelandTextCleaner
 import com.kg.museumly.domain.model.Artwork
 import com.kg.museumly.domain.model.ArtworkDetail
 
-/**
- * Backend item → domain. Never rejects: the backend serves only ACCEPTED
- * works, and the importer already stored blanks as null.
- */
-object MetBackendMapper {
+/** Backend artwork → domain, for both museums. Never rejects: the server filtered already. */
+object BackendArtworkMapper {
 
-    fun toDomain(dto: MetArtworkItemDto): Artwork {
+    fun toDomain(dto: ArtworkDto): Artwork {
         return Artwork(
-            // sourceId is the Met Object ID; the page cursor is a different number.
-            id = "met:" + dto.sourceId,
+            // Favorites are stored by this id, so the shape must not change.
+            id = dto.source + ":" + dto.sourceId,
             title = dto.title,
             artist = dto.artist,
             year = dto.objectDate,
@@ -24,7 +22,14 @@ object MetBackendMapper {
         )
     }
 
-    fun toDetail(dto: MetArtworkItemDto): ArtworkDetail {
+    fun toDetail(dto: ArtworkDto): ArtworkDetail {
+        var description: String? = dto.description
+        var didYouKnow: String? = dto.didYouKnow
+        // The server sends Cleveland's wall text raw.
+        if (dto.source == "cleveland") {
+            description = ClevelandTextCleaner.wallText(description)
+            didYouKnow = ClevelandTextCleaner.wallText(didYouKnow)
+        }
         return ArtworkDetail(
             medium = dto.medium,
             dimensions = dto.dimensions,
@@ -33,13 +38,11 @@ object MetBackendMapper {
             period = dto.period,
             highResImageUrl = dto.imageUrl,
             artistBio = dto.artistBio,
-            // The Met has no wall text. Left empty on purpose.
-            description = null,
-            didYouKnow = null,
+            description = description,
+            didYouKnow = didYouKnow,
         )
     }
 
-    // The server stores both or neither, both positive (CHECK constraint).
     private fun aspectRatio(width: Int?, height: Int?): Float? {
         if (width == null || height == null) return null
         return width.toFloat() / height

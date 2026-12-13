@@ -15,7 +15,11 @@ import javax.inject.Inject
 import javax.inject.Singleton
 /** Its own file, so no era key can ever overwrite a feed key. */
 private val Context.eraPositionStore: DataStore<Preferences>
-        by preferencesDataStore(name = "era_position")
+        by preferencesDataStore(
+            name = "era_position",
+            // Era lists changed contents, so every saved grid index is stale.
+            produceMigrations = { listOf(PositionMigration(isStale = { true })) },
+        )
 
 @Singleton
 class EraPositionSource @Inject constructor(

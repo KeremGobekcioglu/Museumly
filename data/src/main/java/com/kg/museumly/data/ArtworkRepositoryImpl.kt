@@ -7,9 +7,6 @@ import com.kg.museumly.data.local.ArtworkDetailMapper
 import com.kg.museumly.data.local.ArtworkEntity
 import com.kg.museumly.data.local.ArtworkMapper
 import com.kg.museumly.data.local.MuseumDatabase
-import com.kg.museumly.data.local.ProviderCursor
-import com.kg.museumly.data.local.ProviderCursorDao
-import com.kg.museumly.data.local.ProviderTurnSource
 import com.kg.museumly.data.local.detail.ArtworkDetailDao
 import com.kg.museumly.data.local.detail.ArtworkDetailEntity
 import com.kg.museumly.data.local.favorites.FavoriteEntity
@@ -18,15 +15,18 @@ import com.kg.museumly.data.local.placement.PlacementDao
 import com.kg.museumly.data.local.placement.PlacementEntity
 import com.kg.museumly.data.local.shared.SharedDao
 import com.kg.museumly.data.local.shared.SharedEntity
-import com.kg.museumly.domain.ArtworkProvider
+import com.kg.museumly.data.remote.museum.ArtworkDto
+import com.kg.museumly.data.remote.museum.ArtworkListApi
+import com.kg.museumly.data.remote.museum.BackendArtworkMapper
+import com.kg.museumly.data.remote.museum.ListItemDto
+import com.kg.museumly.data.remote.museum.ListPageDto
 import com.kg.museumly.domain.ArtworkRepository
 import com.kg.museumly.domain.LoadOutcome
-import com.kg.museumly.domain.PageResult
-import com.kg.museumly.domain.PageStatus
 import com.kg.museumly.domain.model.Artwork
 import com.kg.museumly.domain.model.ArtworkDetail
 import com.kg.museumly.domain.model.ArtworkWithDetail
 import com.kg.museumly.domain.model.Era
+import com.kg.museumly.domain.model.PlacedArtwork
 import com.kg.museumly.domain.model.Section
 import com.kg.museumly.domain.model.TimelineStop
 import kotlinx.coroutines.flow.Flow
@@ -34,361 +34,209 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.cancellation.CancellationException
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * One department of one provider. The repository rotates over these
- * exactly the way it used to rotate over providers.
- * key is what the cursor is stored under: "cleveland:Chinese Art", "met:6".
- */
-private class Source(val provider: ArtworkProvider, val department: String) {
-    val key = provider.id + ":" + department
-}
-/**
- * One list of artworks, and the names its bookkeeping is stored under.
- *
- * era == null is the feed. Its keys are exactly what they were before eras
- * existed ("european", "met:11"), so saved cursors and positions stay valid.
- *
- * With an era, every key gets "@<era id>": "european@1600s", "met:11@1600s".
- * The cursor key has no section in it, because a department belongs to
- * exactly one section.
- *
- * Every list, cursor and turn key is built here and nowhere else. A key
- * built by hand somewhere is how the feed and an era end up sharing a cursor.
+ * One list of artworks and the key its placements are stored under:
+ * "european" for the feed, "european@1600s" for an era. Built only here.
  */
 private class ListScope(val section: Section, val era: Era?) {
-
-    val listKey: String
-
-    init {
-        if (era == null) {
-            listKey = section.id
-        } else {
-            listKey = section.id + "@" + era.id
-        }
-    }
-
-    fun cursorKey(source: Source): String {
-        if (era == null) {
-            return source.key
-        }
-        return source.key + "@" + era.id
-    }
+    val listKey: String = if (era == null) section.id else section.id + "@" + era.id
 }
+
 @Singleton
 class ArtworkRepositoryImpl @Inject constructor(
     private val database: MuseumDatabase,
     private val artworkDao: ArtworkDao,
     private val artworkDetailDao: ArtworkDetailDao,
-    private val cursorDao: ProviderCursorDao,
-    private val providers: Set<@JvmSuppressWildcards ArtworkProvider>,
+    private val api: ArtworkListApi,
     private val seedSource: SeedSource,
-    private val turnSource: ProviderTurnSource,
     private val favoritesDao: FavoritesDao,
     private val placementDao: PlacementDao,
     private val sharedDao: SharedDao
 ) : ArtworkRepository {
     private companion object {
-        // callTimeout (NetworkModule) bounds a single HTTP call. fetchPage
-        // can be several of those in a row — Met especially, one call per
-        // object — so a provider that's merely slow, never erroring, never
-        // tripping a single call's timeout, would otherwise have no ceiling
-        // at all. This is that ceiling, generous relative to the 10s
-        // per-call one since it has to cover the whole page.
-        const val PROVIDER_FETCH_TIMEOUT_MS: Long = 20_000
+        const val MAX_PAGE_SIZE: Int = 50
 
         // How many works the timeline shows per era.
         const val TIMELINE_WORKS_PER_ERA: Int = 3
     }
 
-    /**
-     * Builds the rotation list for a section.
-     *
-     * Each provider names its own departments (see departmentsFor), so one
-     * section can be several departments per provider. Two rules:
-     *
-     * - Live only: a department whose cursor row says exhausted (next == null)
-     *   gets no slot. Otherwise its dead slot would hand its turn to whatever
-     *   comes next and tilt the balance toward the other museum.
-     * - Alternate museums: each provider cycles through its own live departments,
-     *   and providers take turns. A provider with fewer departments repeats them,
-     *   so every museum gets an equal share of pages.
-     *
-     * Asia: Chinese, met:6, Japanese, met:6, Korean, met:6, Indian, met:6
-     *
-     * A department can appear more than once; load tries each key once per call.
-     * Must be called under the mutex — it reads cursor rows load may write.
-     *
-     * Exhaustion is per scope: a department finished in one era still has a
-     * slot in the feed and in every other era, because each reads its own cursor.
-     */
-    /**
-     *  * Reads only. load calls it under the mutex; isExhausted calls it
-     *  * without, which is safe because a cursor never goes back from
-     *  * exhausted to live.
-     */
-    private suspend fun sourcesFor(scope: ListScope): List<Source> {
-        val ordered: List<ArtworkProvider> = providers.sortedBy { it.id }
-
-        val perProvider: MutableList<List<String>> = ArrayList()
-        var longest = 0
-        for (provider in ordered) {
-            val live: MutableList<String> = ArrayList()
-            for (department in provider.departmentsFor(scope.section)) {
-                val saved = cursorDao.get(scope.cursorKey(Source(provider, department)))
-                // we need to check exhaustion for providers
-                if (saved != null && saved.next == null) // try next provider, this is finished.
-                    continue // exhausted: no slot
-                live.add(department)
-            }
-            perProvider.add(live)
-            if (live.size > longest) {
-                longest = live.size
-            }
-        }
-
-        val sources: MutableList<Source> = ArrayList()
-
-        for (round in 0 until longest) {
-            for (p in ordered.indices) {
-                val departments = perProvider[p]
-                if (departments.isEmpty())
-                    continue
-                val department = departments[round % departments.size]
-                sources.add(Source((ordered[p]), department))
-            }
-        }
-        return sources
-    }
-
-    /**
-     * Only one writer at a time.
-     *
-     * insert() reads maxPosition(), then writes. Without this lock, two
-     * writers can both read 19, and both write positions 20..39. Duplicate
-     * positions break ORDER BY, so the feed order becomes random.
-     *
-     * SQLite already handles two writes at once. It does not handle the
-     * math we do in between them. That is what this protects.
-     *
-     * Mutex, not synchronized, because these functions suspend.
-     */
+    // One load at a time: each reads the list's edge, fetches, then writes.
     private val mutex = Mutex()
 
-    /**
-     * Returns Flow, so the screen subscribes once and gets every future version automatically.
-     */
+    // Lists the server said are finished, at the end and at the start. Memory
+    // only on purpose: the server appends works, and a stored flag would hide them.
+    private val ended: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val atStart: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     override fun artworks(section: Section, era: Era?): Flow<List<Artwork>> {
         val scope = ListScope(section, era)
         return artworkDao.observeByList(scope.listKey).map { rows: List<ArtworkEntity> ->
-            val result: MutableList<Artwork> = ArrayList()
-            for (row in rows) {
-                result.add(ArtworkMapper.toDomain(row))
-            }
-            result
+            rows.map(ArtworkMapper::toDomain)
+        }
+    }
+
+    override fun feed(section: Section): Flow<List<PlacedArtwork>> {
+        return artworkDao.observePlaced(ListScope(section, null).listKey).map { rows ->
+            rows.map { PlacedArtwork(it.position, ArtworkMapper.toDomain(it.artwork)) }
         }
     }
 
     override suspend fun artworkWithDetail(id: String): ArtworkWithDetail? {
-        Log.d("REPOSITORY ARTWORKWITHDETAIL", "ARTWORK ID : $id")
-        val artworkEntity = artworkDao.byId(id) ?: return null
-        val artworkDetailEntity = artworkDetailDao.getById(id) ?: return null
-        Log.d("REPOSITORY ARTWORKWITHDETAIL", "STILL NOT NULL")
-        return ArtworkWithDetail(
-            ArtworkMapper.toDomain(artworkEntity),
-            ArtworkDetailMapper.toDomain(artworkDetailEntity)
-        )
+        val artwork: ArtworkEntity? = artworkDao.byId(id)
+        val detail: ArtworkDetailEntity? = artworkDetailDao.getById(id)
+        if (artwork != null && detail != null) {
+            return ArtworkWithDetail(
+                ArtworkMapper.toDomain(artwork),
+                ArtworkDetailMapper.toDomain(detail)
+            )
+        }
+        // Room doesn't have it: ask the server for this one work.
+        val dto: ArtworkDto = try {
+            api.artwork(id.substringBefore(':'), id.substringAfter(':'))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.d("REPO", "artwork $id failed: ${e.message}")
+            return null
+        }
+        val fetched: ArtworkDetail = BackendArtworkMapper.toDetail(dto)
+        // Without an artwork row there is no known section to store one under.
+        if (artwork != null) {
+            artworkDetailDao.insert(detailEntity(id, fetched))
+        }
+        val shown: Artwork =
+            if (artwork != null) ArtworkMapper.toDomain(artwork) else BackendArtworkMapper.toDomain(dto)
+        return ArtworkWithDetail(shown, fetched)
     }
 
     override suspend fun byId(id: String): Artwork? {
-        val entity: ArtworkEntity? = artworkDao.byId(id)
-        if (entity == null)
-            return null
+        val entity: ArtworkEntity = artworkDao.byId(id) ?: return null
         return ArtworkMapper.toDomain(entity)
     }
-    /**
-     * Writes artworks to the database and appends them to one list, numbered
-     * after that list's last placement.
-     *
-     * The caller must lock the mutex first. This function does not lock it.
-     * Kotlin's Mutex cannot be locked twice by the same caller — it would
-     * freeze forever. This is private so all callers stay in this file.
-     *
-     * One transaction for all three inserts:
-     *  - placements have a foreign key on artworks, so artworks go in first,
-     *    or the insert fails with FOREIGN KEY constraint failed.
-     *  - the app can't die between the inserts and leave artworks that
-     *    belong to no list.
-     *  - Room notifies the screen once, when the transaction commits.
-     */
-    private suspend fun insert(
-        items: List<Artwork>,
-        details: List<ArtworkDetail>,
-        scope: ListScope
-    ) {
-        var position: Int = placementDao.maxPosition(scope.listKey)
-        val entities: MutableList<ArtworkEntity> = ArrayList()
-        val detailEntities: MutableList<ArtworkDetailEntity> = ArrayList()
-        val placements: MutableList<PlacementEntity> = ArrayList()
-        for (i in items.indices) {
-            position += 1
-            val artwork: Artwork = items[i]
-            val detail: ArtworkDetail = details[i]
-            entities.add(ArtworkMapper.toEntity(artwork, scope.section.id))
-            detailEntities.add(
-                ArtworkDetailEntity(
-                    id = artwork.id,
-                    medium = detail.medium,
-                    dimensions = detail.dimensions,
-                    creditLine = detail.creditLine,
-                    culture = detail.culture,
-                    period = detail.period,
-                    highResImageUrl = detail.highResImageUrl,
-                    artistBio = detail.artistBio,
-                    description = detail.description,
-                    didYouKnow = detail.didYouKnow,
-                )
-            )
-            placements.add(
-                PlacementEntity(
-                    artworkId = artwork.id,
-                    position = position,
-                    listKey = scope.listKey
-                )
-            )
-        }
-        database.withTransaction {
-            artworkDao.insertAll(entities)
-            artworkDetailDao.insertAll(detailEntities)
-            placementDao.insertAll(placements)
-        }
-    }
 
-        //    override suspend fun seedIfEmpty() {
-    //        mutex.withLock {
-    //            val existing: Int = artworkDao.count()
-    //            if(existing > 0)
-    //                return@withLock
-    //            insert(seedSource.artworks())
-    //        }
-    //    }
-    // TODO total deadline for loadMore (slow-but-alive network): each source
-    // can take up to PROVIDER_FETCH_TIMEOUT_MS, one after another, so a section
-    // with several sources can sit on the loading screen for minutes.
-    //
-    // Tried and reverted: withTimeoutOrNull around the whole loop.
-    //  - It also covers Room work. Under runTest, Room runs on a real thread,
-    //    the test scheduler idles and jumps virtual time to the deadline, so
-    //    it fires instantly (broke ~15 repository tests).
-    //  - It can fire after the transaction commits: artworks saved, load
-    //    reported Failed.
-    //
-    // Plan: a budget, not a wrapper. deadline = timeSource.markNow() + total;
-    // before each source, stop if passed, else fetch with
-    // withTimeoutOrNull(min(PROVIDER_FETCH_TIMEOUT_MS, time left)).
-    // Only fetchPage is ever timed. Tests swap timeSource for testTimeSource.
-    override suspend fun loadMore(section: Section, size: Int, era: Era?): LoadOutcome {
+    override suspend fun loadMore(section: Section, size: Int, era: Era?, resumeAt: Int): LoadOutcome {
         val scope = ListScope(section, era)
-        return load(scope, size)
+        return mutex.withLock {
+            if (scope.listKey in ended) {
+                return@withLock LoadOutcome.Exhausted
+            }
+            val last: Int = placementDao.maxPosition(scope.listKey)
+            if (last == 0 && resumeAt > 1) {
+                return@withLock resume(scope, size, resumeAt)
+            }
+            guarded {
+                val page: ListPageDto = fetch(scope, after = last, before = null, size = size)
+                if (!page.hasMore) ended.add(scope.listKey)
+                store(scope, page.items)
+            }
+        }
     }
 
     /**
-     * Loads one page into the scope's list. The cursor, the turn and the
-     * positions all come from the scope, so an era load never moves the
-     * feed's bookkeeping, and the feed never moves an era's.
-     *
-     * The tried set keeps source.key: it only stops one call from fetching
-     * the same department twice, and within one call every key has the same era.
+     * Fills an empty list around a saved position: the page from it, then the
+     * page before it. Both are written together so the screen sees one list.
      */
-    private suspend fun load(scope: ListScope, size: Int): LoadOutcome {
-        mutex.withLock {
-            val sources = sourcesFor(scope)
-            if (sources.isEmpty()) {
-                // every department in this section is exhausted
-                return LoadOutcome.Exhausted
+    private suspend fun resume(scope: ListScope, size: Int, position: Int): LoadOutcome {
+        return guarded {
+            val from: ListPageDto = fetch(scope, after = position - 1, before = null, size = size)
+            if (!from.hasMore) ended.add(scope.listKey)
+            // Past the end of the list: page back from the saved position instead.
+            val first: Int = from.items.firstOrNull()?.position ?: position
+            val earlier: List<ListItemDto> = try {
+                val page: ListPageDto = fetch(scope, after = null, before = first, size = size)
+                if (!page.hasMore) atStart.add(scope.listKey)
+                page.items
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // With nothing to show this is the failure; otherwise loadBefore asks again.
+                if (from.items.isEmpty()) throw e
+                emptyList()
             }
-            val failures: MutableList<String> = ArrayList()
-            // the same department can sit in the list several times;
-            // try each one at most once per call
-            val tried: MutableSet<String> = HashSet()
-            val turn: Int = turnSource.getTurn(scope.listKey)
-            for (attempt in sources.indices) {
-                val index: Int = (turn + attempt) % sources.size
-                val source: Source = sources[index]
-                if (!tried.add(source.key)) {
-                    continue
-                }
-                val cursorKey: String = scope.cursorKey(source)
-                val saved: ProviderCursor? = cursorDao.get(cursorKey)
-                // Safety net: sourcesFor already drops exhausted departments.
-                if (saved != null && saved.next == null) {
-                    Log.d("REPO", "exhausted, skipping")
-                    continue
-                }
-                // No row means this source has never been fetched: start at the beginning.
-                var cursor: String? = null
-                if (saved != null)
-                    cursor = saved.next
-                // The provider does everything: rebuilds its ID list if needed, walks
-                // from `cursor`, hydrates each artwork, drops the unusable ones.
-                Log.d("REPO", "calling ${source.key} cursor=$cursor")
-                val started: Long = System.nanoTime()
-                val page: PageResult? = withTimeoutOrNull(PROVIDER_FETCH_TIMEOUT_MS.milliseconds)
-                {
-                    source.provider.fetchPage(cursor, size, source.department, scope.era)
-                }
-                val ms: Long = (System.nanoTime() - started) / 1_000_000
-                if (page == null) {
-                    Log.d("REPO", "${source.key} timed out after ${ms}ms")
-                    failures.add("${source.key}: timed out")
-                    continue
-                }
-                Log.d(
-                    "REPO",
-                    "${source.key} took ${ms}ms, ${page.items.size} items, next=${page.next}"
-                )
-                if (page.status == PageStatus.FAILED) {
-                    val reason: String = page.failureReason ?: "failed"
-                    Log.d("REPO", "${source.key} failed: $reason")
-                    failures.add("${source.key}: $reason")
-                    continue
-                }
-                // If page.next is null, this writes the exhaustion marker, and
-                // sourcesFor leaves this department out from now on.
-                //
-                // One transaction because a crash between the writes leaves damage
-                // nothing ever repairs:
-                //   cursor moved, artworks not inserted -> that range is never
-                //     requested again; the feed just silently lacks those works
-                //   artworks inserted, details not -> those pages open a blank
-                //     detail screen forever, since nothing refetches what's already
-                //     in Room
-                //
-                // Empty items with status OK is normal (the mapper rejected the whole
-                // batch) and the cursor still has to move — those IDs would be
-                // rejected again next time.
-                database.withTransaction {
-                    if (page.items.isNotEmpty()) {
-                        insert(page.items, page.details, scope)
-                    }
-                    cursorDao.put(ProviderCursor(cursorKey, page.next))
-                }
-                // DataStore, not Room, so it can't join the transaction. Only advance
-                // the turn when the source actually delivered something.
-                if (page.items.isNotEmpty()) {
-                    turnSource.setTurn((index + 1) % sources.size, scope.listKey)
-                    return LoadOutcome.Loaded
-                }
+            store(scope, earlier + from.items)
+        }
+    }
+
+    override suspend fun loadBefore(section: Section, size: Int): LoadOutcome {
+        val scope = ListScope(section, null)
+        return mutex.withLock {
+            val first: Int = placementDao.minPosition(scope.listKey)
+            // Empty list (0) or already at position 1: nothing can come before.
+            if (first <= 1 || scope.listKey in atStart) {
+                return@withLock LoadOutcome.Exhausted
             }
-            if (failures.isNotEmpty()) {
-                return LoadOutcome.Failed(failures.joinToString("; "))
+            guarded {
+                val page: ListPageDto = fetch(scope, after = null, before = first, size = size)
+                if (!page.hasMore) atStart.add(scope.listKey)
+                store(scope, page.items)
             }
+        }
+    }
+
+    private suspend fun fetch(scope: ListScope, after: Int?, before: Int?, size: Int): ListPageDto {
+        val pageSize: Int = size.coerceIn(1, MAX_PAGE_SIZE)
+        val era: Era? = scope.era
+        if (era == null) {
+            return api.list(scope.section.id, after, before, pageSize)
+        }
+        return api.eraList(scope.section.id, era.id, after, before, pageSize)
+    }
+
+    private suspend fun guarded(block: suspend () -> LoadOutcome): LoadOutcome {
+        return try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.d("REPO", "load failed: ${e.message}")
+            LoadOutcome.Failed(e.message ?: "Couldn't load artworks")
+        }
+    }
+
+    /** Writes one page at the server's positions. The caller holds the mutex. */
+    private suspend fun store(scope: ListScope, items: List<ListItemDto>): LoadOutcome {
+        if (items.isEmpty()) {
             return LoadOutcome.Exhausted
         }
+        val entities: MutableList<ArtworkEntity> = ArrayList()
+        val details: MutableList<ArtworkDetailEntity> = ArrayList()
+        val placements: MutableList<PlacementEntity> = ArrayList()
+        for (item in items) {
+            val artwork: Artwork = BackendArtworkMapper.toDomain(item.artwork)
+            entities.add(ArtworkMapper.toEntity(artwork, scope.section.id))
+            details.add(detailEntity(artwork.id, BackendArtworkMapper.toDetail(item.artwork)))
+            placements.add(PlacementEntity(artwork.id, item.position, scope.listKey))
+        }
+        // One transaction: placements need their artworks, and the screen is told once.
+        database.withTransaction {
+            artworkDao.insertAll(entities)
+            if (scope.section != Section.FEATURED) {
+                artworkDao.claimSection(entities.map { it.id }, scope.section.id)
+            }
+            artworkDetailDao.insertAll(details)
+            placementDao.insertAll(placements)
+        }
+        return LoadOutcome.Loaded
+    }
+
+    private fun detailEntity(id: String, detail: ArtworkDetail): ArtworkDetailEntity {
+        return ArtworkDetailEntity(
+            id = id,
+            medium = detail.medium,
+            dimensions = detail.dimensions,
+            creditLine = detail.creditLine,
+            culture = detail.culture,
+            period = detail.period,
+            highResImageUrl = detail.highResImageUrl,
+            artistBio = detail.artistBio,
+            description = detail.description,
+            didYouKnow = detail.didYouKnow,
+        )
     }
 
     override suspend fun count(section: Section, era: Era?): Int {
@@ -396,16 +244,8 @@ class ArtworkRepositoryImpl @Inject constructor(
         return placementDao.count(scope.listKey)
     }
 
-    /**
-     * sourcesFor already leaves out every department whose cursor says
-     * exhausted, so no sources means the whole list is done.
-     * No mutex: sourcesFor only reads, and a cursor never goes back from
-     * exhausted to live, so a read during a load can at worst answer
-     * "not yet". The next loadMore then returns Exhausted at once.
-     */
     override suspend fun isExhausted(section: Section, era: Era?): Boolean {
-        val sources: List<Source> = sourcesFor(ListScope(section, era))
-        return sources.isEmpty()
+        return ListScope(section, era).listKey in ended
     }
 
     override fun getFavorites(section: Section?): Flow<List<Artwork>> {
@@ -492,17 +332,7 @@ class ArtworkRepositoryImpl @Inject constructor(
         }
     }
 
-    /**
-     * The eras the timeline fills and shows: every era except the 2000s.
-     *
-     * The slider dropped the 2000s, but filling its stop still scanned Met
-     * dept 6, where most 2000s objects are rejected. That scan sent about
-     * 86 Met requests in 9 s and tripped the 403 on every Eras open, since a
-     * failed scan saves no cursor and starts over next time.
-     *
-     * loadTimeline and timelineStops both read this, so they can't disagree
-     * about which eras the timeline has.
-     */
+    /** The eras the timeline fills and shows: every era except the 2000s. */
     private fun timelineEras(): List<Era> {
         val result: MutableList<Era> = ArrayList()
         for (era in Era.entries) {

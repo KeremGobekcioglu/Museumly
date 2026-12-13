@@ -22,6 +22,18 @@ interface ArtworkDao
     """)
     fun observeByList(listKey: String) : Flow<List<ArtworkEntity>>
 
+    @Query("""
+        SELECT artworks.*, placements.position AS position FROM artworks
+        INNER JOIN placements ON placements.artworkId = artworks.id
+        WHERE placements.listKey = :listKey
+        ORDER BY placements.position ASC
+    """)
+    fun observePlaced(listKey: String) : Flow<List<PlacedArtworkEntity>>
+
+    /** Gives a work first seen in Highlights its real section. Never changes a real one. */
+    @Query("UPDATE artworks SET sectionId = :sectionId WHERE sectionId = 'featured' AND id IN (:ids)")
+    suspend fun claimSection(ids: List<String>, sectionId: String)
+
     @Query("SELECT * FROM artworks WHERE id = :id")
     suspend fun byId(id : String) : ArtworkEntity?
 

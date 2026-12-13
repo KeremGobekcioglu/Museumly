@@ -5,11 +5,13 @@ import com.kg.museumly.domain.LoadOutcome
 import com.kg.museumly.domain.model.Artwork
 import com.kg.museumly.domain.model.ArtworkWithDetail
 import com.kg.museumly.domain.model.Era
+import com.kg.museumly.domain.model.PlacedArtwork
 import com.kg.museumly.domain.model.Section
 import com.kg.museumly.domain.model.TimelineStop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -31,7 +33,24 @@ class FakeArtworkRepository : ArtworkRepository {
     private val sharedFlows: MutableMap<Section?, MutableStateFlow<List<Artwork>>> = HashMap()
     val sharedIds: MutableStateFlow<Set<String>> = MutableStateFlow(emptySet())
 
-    var countValue: Int = 0
+    private val countFlow: MutableStateFlow<Int> = MutableStateFlow(0)
+
+    // Also stands in for the feed's rows when no artworks were set.
+    var countValue: Int
+        get() = countFlow.value
+        set(value) {
+            countFlow.value = value
+        }
+
+    /** Server positions for the feed, in order; 1, 2, 3... when null. */
+    var feedPositions: List<Int>? = null
+
+    var loadBeforeCallCount: Int = 0
+    var loadBeforeOutcome: LoadOutcome = LoadOutcome.Exhausted
+    val resumeAts: MutableList<Int> = ArrayList()
+
+    /** Runs inside loadMore, so a test can make rows appear. */
+    var onLoadMore: () -> Unit = {}
     var loadMoreOutcome: LoadOutcome = LoadOutcome.Loaded
     var loadMoreDelayMs: Long = 0
     var loadMoreThrows: Throwable? = null
@@ -72,8 +91,24 @@ class FakeArtworkRepository : ArtworkRepository {
         return null
     }
 
-    override suspend fun loadMore(section: Section, size: Int, era: Era?): LoadOutcome {
+    override fun feed(section: Section): Flow<List<PlacedArtwork>> {
+        return combine(flowFor(section), countFlow) { set: List<Artwork>, count: Int ->
+            val items: List<Artwork> =
+                set.ifEmpty { List(count) { sampleArtwork("met:${it + 1}") } }
+            items.mapIndexed { index, artwork ->
+                PlacedArtwork(feedPositions?.get(index) ?: (index + 1), artwork)
+            }
+        }
+    }
+
+    override suspend fun loadBefore(section: Section, size: Int): LoadOutcome {
+        loadBeforeCallCount += 1
+        return loadBeforeOutcome
+    }
+
+    override suspend fun loadMore(section: Section, size: Int, era: Era?, resumeAt: Int): LoadOutcome {
         loadMoreSections.add(section)
+        resumeAts.add(resumeAt)
         if (loadMoreDelayMs > 0) {
             delay(loadMoreDelayMs.milliseconds)
         }
@@ -81,6 +116,7 @@ class FakeArtworkRepository : ArtworkRepository {
         if (throwable != null) {
             throw throwable
         }
+        onLoadMore()
         return loadMoreOutcome
     }
 

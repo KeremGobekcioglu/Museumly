@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import androidx.datastore.preferences.preferencesDataStoreFile
 import com.kg.museumly.domain.FeedPositionSourceInterface
 import com.kg.museumly.domain.model.Section
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -14,7 +15,18 @@ import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "feed_position")
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "feed_position",
+    produceMigrations = { context ->
+        listOf(
+            PositionMigration(
+                isStale = { key -> key.name.startsWith("frontier_") },
+                // The old rotation's pointer; nothing reads it any more.
+                afterwards = { context.preferencesDataStoreFile("provider_turn").delete() },
+            )
+        )
+    },
+)
 
 @Singleton
 class FeedPositionSource @Inject constructor(
@@ -62,11 +74,7 @@ class FeedPositionSource @Inject constructor(
     override suspend fun setFrontier(section: Section, position: Int)
     {
         context.dataStore.edit { prefs ->
-            val key: Preferences.Key<Int> = frontierKey(section)
-            val current: Int? = prefs[key]
-            if (current == null || position > current) {
-                prefs[key] = position
-            }
+            prefs[frontierKey(section)] = position
         }
     }
 

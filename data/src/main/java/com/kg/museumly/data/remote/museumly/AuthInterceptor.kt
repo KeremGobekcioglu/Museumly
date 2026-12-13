@@ -11,11 +11,16 @@ import javax.inject.Inject
 class AuthInterceptor @Inject constructor(
     private val authTokenStore: AuthTokenStoreInterface
 ) : Interceptor {
+    private companion object {
+        // Prefixes, not "contains": a later /me/artworks/... keeps normal auth.
+        val PUBLIC_PREFIXES: List<String> = listOf("/auth/", "/artwork-lists/", "/artworks/")
+    }
+
     override fun intercept(chain: Interceptor.Chain): Response {
         val original : Request = chain.request()
         val path: String = original.url.encodedPath
-        // Neither route needs the token, so a 401 there must not sign the user out.
-        if(path.startsWith("/auth/") || path.startsWith("/met/"))
+        // None of these need the token, so a 401 there must not sign the user out.
+        if(PUBLIC_PREFIXES.any { path.startsWith(it) })
         {
             return chain.proceed(original)
         }

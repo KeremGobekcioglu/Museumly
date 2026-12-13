@@ -7,6 +7,8 @@ package com.kg.museumly.domain.model
  */
 enum class Section(val id: String)
 {
+    // Not a department: the backend's "featured" list. First in the feed's picker.
+    FEATURED("featured"),
     EGYPT_NEAR_EAST("egypt_near_east"),
     GREEK_ROMAN("greek_roman"),
     ISLAMIC("islamic"),
