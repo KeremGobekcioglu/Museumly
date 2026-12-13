@@ -241,23 +241,28 @@ class ScrollViewModelTest {
     }
 
     @Test
-    fun `reopening without moving keeps the saved position`() = runTest {
+    fun `reopening after one swipe lands on the same work`() = runTest {
         repository.countValue = 20
-        coEvery { positionStore.getFrontier(Section.EUROPEAN) } returns 12
-        val viewModel = buildViewModel()
-        collect(viewModel)
+        // Same rule as FeedPositionSource: forward only.
+        var saved = 12
+        coEvery { positionStore.getFrontier(Section.EUROPEAN) } answers { saved }
+        coEvery { positionStore.setFrontier(Section.EUROPEAN, any()) } answers {
+            saved = maxOf(saved, secondArg<Int>())
+        }
+
+        val first = buildViewModel()
+        collect(first)
+        advanceUntilIdle()
+        val landing: Int = first.uiState.value.initialPage!!
+        first.onPageChanged(landing)
+        first.onPageChanged(landing + 1)
         advanceUntilIdle()
 
-        viewModel.onPageChanged(9)
+        val second = buildViewModel()
+        collect(second)
         advanceUntilIdle()
-        coVerify(exactly = 0) { positionStore.setFrontier(any(), any()) }
 
-        // Once the user moves, every work counts, the landing one included.
-        viewModel.onPageChanged(10)
-        viewModel.onPageChanged(9)
-        advanceUntilIdle()
-        coVerify(exactly = 1) { positionStore.setFrontier(Section.EUROPEAN, 11) }
-        coVerify(exactly = 1) { positionStore.setFrontier(Section.EUROPEAN, 10) }
+        assertEquals(landing, second.uiState.value.initialPage)
     }
 
     @Test

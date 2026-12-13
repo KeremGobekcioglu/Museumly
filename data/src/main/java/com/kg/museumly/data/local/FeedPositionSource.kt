@@ -74,7 +74,11 @@ class FeedPositionSource @Inject constructor(
     override suspend fun setFrontier(section: Section, position: Int)
     {
         context.dataStore.edit { prefs ->
-            prefs[frontierKey(section)] = position
+            val key: Preferences.Key<Int> = frontierKey(section)
+            val current: Int? = prefs[key]
+            if (current == null || position > current) {
+                prefs[key] = position
+            }
         }
     }
 

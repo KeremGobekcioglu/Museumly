@@ -260,6 +260,26 @@ class ArtworkRepositoryImplTest {
     }
 
     @Test
+    fun `a load stuck on one list does not hold up another`() = runBlocking {
+        api.put("european", listOf(1))
+        val gate = CompletableDeferred<Unit>()
+        api.listGates["asia"] = gate
+        val repository = repository()
+        val stuck: Job = launch(Dispatchers.Default) { repository.loadMore(Section.ASIA) }
+        // Only once Asia holds its lock does the check mean anything.
+        api.blocked.await()
+
+        val outcome: LoadOutcome? = withTimeoutOrNull(2_000.milliseconds) {
+            repository.loadMore(Section.EUROPEAN)
+        }
+
+        assertEquals(LoadOutcome.Loaded, outcome)
+        assertTrue(stuck.isActive)
+        gate.complete(Unit)
+        stuck.join()
+    }
+
+    @Test
     fun `favorites are newest first and filtered by section`() = runTest {
         api.put("asia", listOf(1), prefix = "a")
         api.put("european", listOf(1), prefix = "e")

@@ -65,8 +65,9 @@ class ArtworkRepositoryImpl @Inject constructor(
         const val TIMELINE_WORKS_PER_ERA: Int = 3
     }
 
-    // One load at a time: each reads the list's edge, fetches, then writes.
-    private val mutex = Mutex()
+    // One load at a time per list: each reads the list's edge, fetches, then
+    // writes. Per list, so a slow timeline or era batch never holds up the feed.
+    private val locks: ConcurrentHashMap<String, Mutex> = ConcurrentHashMap()
 
     // Lists the server said are finished, at the end and at the start. Memory
     // only on purpose: the server appends works, and a stored flag would hide them.
@@ -121,7 +122,7 @@ class ArtworkRepositoryImpl @Inject constructor(
 
     override suspend fun loadMore(section: Section, size: Int, era: Era?, resumeAt: Int): LoadOutcome {
         val scope = ListScope(section, era)
-        return mutex.withLock {
+        return lockFor(scope).withLock {
             if (scope.listKey in ended) {
                 return@withLock LoadOutcome.Exhausted
             }
@@ -164,7 +165,7 @@ class ArtworkRepositoryImpl @Inject constructor(
 
     override suspend fun loadBefore(section: Section, size: Int): LoadOutcome {
         val scope = ListScope(section, null)
-        return mutex.withLock {
+        return lockFor(scope).withLock {
             val first: Int = placementDao.minPosition(scope.listKey)
             // Empty list (0) or already at position 1: nothing can come before.
             if (first <= 1 || scope.listKey in atStart) {
@@ -176,6 +177,10 @@ class ArtworkRepositoryImpl @Inject constructor(
                 store(scope, page.items)
             }
         }
+    }
+
+    private fun lockFor(scope: ListScope): Mutex {
+        return locks.computeIfAbsent(scope.listKey) { Mutex() }
     }
 
     private suspend fun fetch(scope: ListScope, after: Int?, before: Int?, size: Int): ListPageDto {
@@ -198,7 +203,7 @@ class ArtworkRepositoryImpl @Inject constructor(
         }
     }
 
-    /** Writes one page at the server's positions. The caller holds the mutex. */
+    /** Writes one page at the server's positions. The caller holds the list's lock. */
     private suspend fun store(scope: ListScope, items: List<ListItemDto>): LoadOutcome {
         if (items.isEmpty()) {
             return LoadOutcome.Exhausted
@@ -332,7 +337,10 @@ class ArtworkRepositoryImpl @Inject constructor(
         }
     }
 
-    /** The eras the timeline fills and shows: every era except the 2000s. */
+    /**
+     * The eras the timeline fills and shows: every era except the 2000s,
+     * whose timeline list (asia@2000s) is empty on the server.
+     */
     private fun timelineEras(): List<Era> {
         val result: MutableList<Era> = ArrayList()
         for (era in Era.entries) {
@@ -350,7 +358,7 @@ class ArtworkRepositoryImpl @Inject constructor(
      * call. The rest go through loadMore, so the works land in the normal
      * era list ("european@1600s") and the era grid later continues from them.
      *
-     * No mutex here: loadMore locks it itself, and Kotlin's Mutex is not
+     * No lock here: loadMore locks the list itself, and Kotlin's Mutex is not
      * reentrant, so locking it here too would freeze forever.
      *
      * A failed era does not stop the others. Every failure reason is kept

@@ -80,8 +80,6 @@ class ScrollViewModel @Inject constructor(
     private var loadJob: Job? = null
     private var beforeJob: Job? = null
     private var beforeFailed: Boolean = false
-    // The work the feed reopened on, until the user moves off it.
-    private var landedOn: Int? = null
     private val tail = MutableStateFlow<TailState>(TailState.Loading)
     private val initialPage = MutableStateFlow<Pair<Section, Int>?>(null)
     private val section = MutableStateFlow<Section?>(null)
@@ -188,7 +186,6 @@ class ScrollViewModel @Inject constructor(
         val start: Int = maxOf(found - RECAP_WORKS, 0)
         // Before the pager is composed, so the landing page has its image.
         prefetch(listOf(items[start].artwork.imageUrl))
-        landedOn = items[start].position
         initialPage.value = Pair(target, start)
         return true
     }
@@ -242,7 +239,6 @@ class ScrollViewModel @Inject constructor(
         loadJob?.cancel()              // an Asia load in flight is Asia's business now
         beforeJob?.cancel()
         beforeFailed = false
-        landedOn = null
         initialPage.value = null       // pager must not build until the new page is known
         tail.value = TailState.Loading
         section.value = target
@@ -324,11 +320,9 @@ class ScrollViewModel @Inject constructor(
 
     fun onPageChanged(page: Int) {
         val shown = uiState.value.section ?: return
-        // The saved position is the work on screen; the loading page has none.
-        // Not the landing work: it is 2 back, so saving it would drift every launch.
+        // The store keeps the furthest position; the loading page has none.
         val position: Int? = uiState.value.positions.getOrNull(page)
-        if (position != null && position != landedOn) {
-            landedOn = null
+        if (position != null) {
             viewModelScope.launch {
                 positionStore.setFrontier(shown, position)
             }

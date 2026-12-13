@@ -8,10 +8,10 @@ interface FeedPositionSourceInterface {
     suspend fun getLastSection(): Section
     suspend fun setLastSection(section: Section)
 
-    /** Server position of the work last on screen in [section]; 0 if never visited. */
+    /** Furthest server position reached in [section]; 0 if never visited. */
     suspend fun getFrontier(section: Section) : Int
 
-    /** Always overwrites: going back is remembered too. */
+    /** Forward only: a lower [position] than the stored one is ignored. */
     suspend fun setFrontier(section: Section, position: Int)
 
     /**

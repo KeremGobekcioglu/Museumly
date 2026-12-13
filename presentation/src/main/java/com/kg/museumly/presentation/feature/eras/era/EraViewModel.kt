@@ -381,7 +381,7 @@ class EraViewModel @Inject constructor(
         val target: Int = completeRounds(sizes, flags) + perSection
 
         // Step 4: bring each live section up to the target. Sections run
-        // one after another; each loadMore takes the repository's lock itself.
+        // one after another; each loadMore takes that list's lock itself.
         val failures: MutableList<String> = ArrayList()
         for (section in live)
         {

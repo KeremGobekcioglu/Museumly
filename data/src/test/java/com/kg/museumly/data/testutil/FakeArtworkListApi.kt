@@ -31,6 +31,10 @@ class FakeArtworkListApi : ArtworkListApi {
     /** When set, list calls wait for it, so a test can hold a load in the middle. */
     var gate: CompletableDeferred<Unit>? = null
 
+    /** Like gate, but for one list key. blocked completes when a call starts waiting. */
+    val listGates: MutableMap<String, CompletableDeferred<Unit>> = HashMap()
+    val blocked: CompletableDeferred<Unit> = CompletableDeferred()
+
     /** One work per position; its sourceId is "<prefix><position>". */
     fun put(listKey: String, positions: Iterable<Int>, prefix: String = "$listKey-") {
         lists[listKey] = positions.map { ListItemDto(it, sampleDto(sourceId = "$prefix$it")) }
@@ -39,6 +43,10 @@ class FakeArtworkListApi : ArtworkListApi {
     private suspend fun page(listKey: String, after: Int?, before: Int?, size: Int): ListPageDto {
         requests.add("$listKey after=$after before=$before size=$size")
         gate?.await()
+        listGates[listKey]?.let {
+            blocked.complete(Unit)
+            it.await()
+        }
         if (failing) throw IOException("offline")
         val all: List<ListItemDto> = lists[listKey].orEmpty()
         if (before != null) {
