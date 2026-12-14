@@ -1,7 +1,8 @@
 # Runs the JVM unit test suite (JUnit + Robolectric) on every push to main and
 # on every pull request. No emulator or device involved.
 #
-# Skipped when the change touches only Markdown files (README, TESTING, ...).
+# Skipped when the change touches only Markdown files (README, TESTING, ...)
+# or anything under docs/.
 # A push or PR that includes any other file still runs the tests.
 name: Unit tests
 
@@ -10,10 +11,12 @@ on:
     branches: [main]
     paths-ignore:
       - '**.md'
+      - 'docs/**'
   # No branch filter: runs for PRs targeting any branch.
   pull_request:
     paths-ignore:
       - '**.md'
+      - 'docs/**'
 
 jobs:
   test:
