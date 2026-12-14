@@ -32,7 +32,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -211,30 +210,94 @@ class ScrollViewModelTest {
     }
 
     @Test
-    @Ignore(
-        "KNOWN BUG: ScrollViewModel's frontier restore (init block) only " +
-            "clamps the lower bound (start < 0 -> 0). It never clamps to the " +
-            "artwork count actually available, so a stored frontier larger " +
-            "than what's in Room hands the pager an initialPage past the end " +
-            "of the list. Un-ignore once ScrollViewModel.kt's init block also " +
-            "clamps start to (existing count - 1).",
-    )
-    fun `frontier restore clamps to the existing artwork count, not just to zero`() = runTest {
-        val artworks = listOf(sampleArtwork("met:1"))
-        coEvery { positionStore.getFrontier(any()) } returns 100
-        repository.countValue = 1
-        repository.setArtworks(artworks)
+    fun `a saved position in a gap reopens two works before the next one`() = runTest {
+        repository.countValue = 6
+        repository.feedPositions = listOf(2, 3, 7, 11, 12, 20)
+        // 9 was skipped by the server: the next held work is 11, at index 3.
+        coEvery { positionStore.getFrontier(Section.EUROPEAN) } returns 9
 
         val viewModel = buildViewModel()
+        collect(viewModel)
         advanceUntilIdle()
 
-        viewModel.uiState.test {
-            val initialPage = awaitItem().initialPage
-            assertTrue(
-                "initialPage ($initialPage) must not exceed the last real index (${artworks.size - 1})",
-                initialPage != null && initialPage <= artworks.size - 1,
-            )
+        assertEquals(1, viewModel.uiState.value.initialPage)
+    }
+
+    @Test
+    fun `an empty list resumes at the saved position and places the pager after the load`() = runTest {
+        coEvery { positionStore.getFrontier(Section.EUROPEAN) } returns 340
+        repository.onLoadMore = {
+            repository.feedPositions = listOf(338, 339, 340, 341)
+            repository.countValue = 4
         }
+
+        val viewModel = buildViewModel()
+        collect(viewModel)
+        advanceUntilIdle()
+
+        assertEquals(listOf(340), repository.resumeAts)
+        assertEquals(0, viewModel.uiState.value.initialPage)
+        assertEquals(listOf(338, 339, 340, 341), viewModel.uiState.value.positions)
+    }
+
+    @Test
+    fun `reopening after one swipe lands on the same work`() = runTest {
+        repository.countValue = 20
+        // Same rule as FeedPositionSource: forward only.
+        var saved = 12
+        coEvery { positionStore.getFrontier(Section.EUROPEAN) } answers { saved }
+        coEvery { positionStore.setFrontier(Section.EUROPEAN, any()) } answers {
+            saved = maxOf(saved, secondArg<Int>())
+        }
+
+        val first = buildViewModel()
+        collect(first)
+        advanceUntilIdle()
+        val landing: Int = first.uiState.value.initialPage!!
+        first.onPageChanged(landing)
+        first.onPageChanged(landing + 1)
+        advanceUntilIdle()
+
+        val second = buildViewModel()
+        collect(second)
+        advanceUntilIdle()
+
+        assertEquals(landing, second.uiState.value.initialPage)
+    }
+
+    @Test
+    fun `the earlier page is asked for only near the top`() = runTest {
+        repository.countValue = 40
+        val viewModel = buildViewModel()
+        collect(viewModel)
+        advanceUntilIdle()
+
+        viewModel.onPageChanged(6)
+        advanceUntilIdle()
+        assertEquals(0, repository.loadBeforeCallCount)
+
+        viewModel.onPageChanged(5)
+        advanceUntilIdle()
+        assertEquals(1, repository.loadBeforeCallCount)
+    }
+
+    @Test
+    fun `a failed earlier page is not retried by swiping, only at the top`() = runTest {
+        repository.countValue = 40
+        repository.loadBeforeOutcome = LoadOutcome.Failed("offline")
+        val viewModel = buildViewModel()
+        collect(viewModel)
+        advanceUntilIdle()
+
+        viewModel.onPageChanged(4)
+        advanceUntilIdle()
+        viewModel.onPageChanged(3)
+        advanceUntilIdle()
+        assertEquals(1, repository.loadBeforeCallCount)
+
+        viewModel.onPageChanged(0)
+        advanceUntilIdle()
+        assertEquals(2, repository.loadBeforeCallCount)
     }
 
     @Test
@@ -287,18 +350,18 @@ class ScrollViewModelTest {
         collect(viewModel)
         advanceUntilIdle()
         assertEquals(Section.EUROPEAN, viewModel.uiState.value.section)
-        assertEquals(10, viewModel.uiState.value.initialPage)
+        assertEquals(9, viewModel.uiState.value.initialPage)
 
         viewModel.selectSection(Section.ASIA)
         advanceUntilIdle()
 
-        // Never European's 10 on Asia's list.
+        // Never European's 9 on Asia's list.
         assertEquals(Section.ASIA, viewModel.uiState.value.section)
         assertEquals(0, viewModel.uiState.value.initialPage)
     }
 
     @Test
-    fun `initialPage is clamped to the last artwork when the frontier is past the list`() = runTest {
+    fun `a saved position past the list reopens two works before the last one`() = runTest {
         repository.countValue = 5
         coEvery { positionStore.getFrontier(Section.EUROPEAN) } returns 12
 
@@ -306,7 +369,7 @@ class ScrollViewModelTest {
         collect(viewModel)
         advanceUntilIdle()
 
-        assertEquals(4, viewModel.uiState.value.initialPage)
+        assertEquals(2, viewModel.uiState.value.initialPage)
     }
 
     @Test
@@ -322,7 +385,7 @@ class ScrollViewModelTest {
         viewModel.onPageChanged(3)
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { positionStore.setFrontier(Section.ASIA, 3) }
+        coVerify(exactly = 1) { positionStore.setFrontier(Section.ASIA, 4) }
         coVerify(exactly = 0) { positionStore.setFrontier(Section.EUROPEAN, any()) }
     }
 
@@ -384,7 +447,7 @@ class ScrollViewModelTest {
 
     @Test
     fun `entering a section prefetches the image of the page the pager opens on`() = runTest {
-        // Frontier 3 opens the pager two pages back, on index 1.
+        // Position 3 opens the pager two works back, on index 0.
         coEvery { positionStore.getFrontier(Section.EUROPEAN) } returns 3
         val artworks = listOf(sampleArtwork("met:1"), sampleArtwork("met:2"), sampleArtwork("met:3"))
         repository.setArtworks(artworks)
@@ -393,7 +456,7 @@ class ScrollViewModelTest {
         buildViewModel()
         advanceUntilIdle()
 
-        assertEquals(listOf(artworks[1].imageUrl), prefetcher.prefetchedBatches.first())
+        assertEquals(listOf(artworks[0].imageUrl), prefetcher.prefetchedBatches.first())
     }
 
     @Test

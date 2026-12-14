@@ -38,18 +38,18 @@ class FeedWarmupImplTest {
 
     @Test
     fun start_twice_loadsOnce() = runBlocking {
-        coEvery { repository.loadMore(any(), any(), any()) } returns LoadOutcome.Loaded
+        coEvery { repository.loadMore(any(), any(), any(), any()) } returns LoadOutcome.Loaded
 
         warmup.start()
         warmup.start()
         warmup.awaitIfRunning()
 
-        coVerify(exactly = 1) { repository.loadMore(Section.EUROPEAN, any(), any()) }
+        coVerify(exactly = 1) { repository.loadMore(Section.EUROPEAN, any(), any(), any()) }
     }
 
     @Test
     fun failedLoad_doesNotThrow_andStillFinishes() = runBlocking {
-        coEvery { repository.loadMore(any(), any(), any()) } throws IllegalStateException("boom")
+        coEvery { repository.loadMore(any(), any(), any(), any()) } throws IllegalStateException("boom")
 
         warmup.start()
         warmup.awaitIfRunning()

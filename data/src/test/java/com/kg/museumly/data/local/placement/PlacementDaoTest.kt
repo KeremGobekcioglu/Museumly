@@ -16,8 +16,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Protects how positions are numbered per list: each list starts at zero,
- * a duplicate in the same list moves to the end, and placing a work in one
+ * Protects how positions are numbered per list: an empty list reads 0,
+ * a work sits in a list once, and placing a work in one
  * list never moves it in another.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -66,22 +66,23 @@ class PlacementDaoTest {
     }
 
     @Test
-    fun `maxPosition returns negative one for an empty list so the first position lands on zero`() = runTest {
-        assertEquals(-1, dao.maxPosition("european"))
+    fun `an empty list reads 0 at both edges`() = runTest {
+        assertEquals(0, dao.maxPosition("european"))
+        assertEquals(0, dao.minPosition("european"))
     }
 
     @Test
-    fun `maxPosition and count are per list, so a new list still starts at zero`() = runTest {
+    fun `edges and count are per list`() = runTest {
         dao.insertAll(listOf(placement("met:1", 0, "european"), placement("met:2", 1, "european")))
 
         assertEquals(1, dao.maxPosition("european"))
         assertEquals(2, dao.count("european"))
-        assertEquals(-1, dao.maxPosition("asia"))
+        assertEquals(0, dao.maxPosition("asia"))
         assertEquals(0, dao.count("asia"))
     }
 
     @Test
-    fun `a duplicate in the same list moves to the end instead of appearing twice`() = runTest {
+    fun `a work already in the list takes its new position instead of appearing twice`() = runTest {
         dao.insertAll(listOf(placement("met:1", 0, "european"), placement("met:2", 1, "european")))
 
         dao.insertAll(listOf(placement("met:1", 2, "european")))

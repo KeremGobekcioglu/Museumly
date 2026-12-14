@@ -1,8 +1,7 @@
 package com.kg.museumly.data.di
 
 import com.kg.museumly.data.BuildConfig
-import com.kg.museumly.data.remote.cleveland.ClevelandApi
-import com.kg.museumly.data.remote.met.MetBackendApi
+import com.kg.museumly.data.remote.museum.ArtworkListApi
 import com.kg.museumly.data.remote.museumly.AuthInterceptor
 import com.kg.museumly.data.remote.museumly.MuseumlyApi
 import dagger.Module
@@ -77,17 +76,6 @@ object NetworkModule
     }
     @Provides
     @Singleton
-    fun provideClevelandApi(okHttpClient: OkHttpClient, json: Json): ClevelandApi {
-        val retrofit: Retrofit = buildRetrofit(
-            "https://openaccess-api.clevelandart.org/api/",
-            okHttpClient,
-            json
-        )
-        return retrofit.create(ClevelandApi::class.java)
-    }
-
-    @Provides
-    @Singleton
     fun provideMuseumlyApi(@MuseumlyHttpClient okHttpClient: OkHttpClient, json: Json): MuseumlyApi {
         val retrofit: Retrofit = buildRetrofit(
             BuildConfig.API_BASE_URL,
@@ -98,12 +86,12 @@ object NetworkModule
     }
 
 
-    // Uses the backend client, but AuthInterceptor skips /met/: no token, no 401 handling.
+    // Uses the backend client, but AuthInterceptor skips these routes: no token, no 401 handling.
     @Provides @Singleton
-    fun provideMetBackendApi(
+    fun provideArtworkListApi(
         @MuseumlyHttpClient okHttpClient: OkHttpClient,
         json: Json,
-    ): MetBackendApi =
+    ): ArtworkListApi =
         buildRetrofit(BuildConfig.API_BASE_URL, okHttpClient, json)
-            .create(MetBackendApi::class.java)
+            .create(ArtworkListApi::class.java)
 }

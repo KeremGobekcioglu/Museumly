@@ -118,4 +118,20 @@ class EraViewModelTest {
         assertEquals(2, repository.loadMoreCallCount)
         assertEquals(TailState.Idle, viewModel.uiState.value.tail)
     }
+
+    @Test
+    fun `All loads one batch before clamping a saved index past the walk`() = runTest {
+        coEvery { positionSource.getFrontier(Era.PREHISTORIC, null) } returns 40
+        repository.countValue = 3
+        repository.onLoadMore = { repository.countValue = 30 }
+        val viewModel: EraViewModel = buildViewModel()
+        collect(viewModel)
+        advanceUntilIdle()
+
+        viewModel.onIntent(EraIntent.SectionPicked(null))
+        advanceUntilIdle()
+
+        // Without the batch the walk is 6 long and 40 would be clamped to 5.
+        assertEquals(40, viewModel.uiState.value.initialIndex)
+    }
 }

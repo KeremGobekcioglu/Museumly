@@ -40,6 +40,7 @@ val TopBarChipOutline: Color = Color.White.copy(alpha = 0.3f)
 
 val Section.label: String
     get() = when (this) {
+        Section.FEATURED -> "Highlights"
         Section.EGYPT_NEAR_EAST -> "Egypt & Near East"
         Section.GREEK_ROMAN -> "Greek & Roman"
         Section.ISLAMIC -> "Islamic"
@@ -67,14 +68,17 @@ fun SectionPicker(
     )
 }
 
-/** Favorites and the era page: null means "show everything". */
+/**
+ * Favorites, Shared and the era page: null means "show everything".
+ * No Highlights row by default: its members depend on how far the feed was scrolled.
+ */
 @Composable
 fun SectionPicker(
     selected: Section?,
     allLabel: String,
     onSectionSelected: (Section?) -> Unit,
     modifier: Modifier = Modifier,
-    sections: List<Section>  = Section.entries
+    sections: List<Section>  = Section.entries - Section.FEATURED
 ) {
     SectionPickerCore(
         selected = selected,

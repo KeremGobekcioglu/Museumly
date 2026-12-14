@@ -3,6 +3,7 @@ package com.kg.museumly.domain
 import com.kg.museumly.domain.model.Artwork
 import com.kg.museumly.domain.model.ArtworkWithDetail
 import com.kg.museumly.domain.model.Era
+import com.kg.museumly.domain.model.PlacedArtwork
 import com.kg.museumly.domain.model.Section
 import com.kg.museumly.domain.model.TimelineStop
 import kotlinx.coroutines.flow.Flow
@@ -17,13 +18,18 @@ interface ArtworkRepository {
     suspend fun artworkWithDetail(id: String): ArtworkWithDetail?
     suspend fun byId( id: String) : Artwork?
 
+    /** The section's feed with each work's server position. */
+    fun feed(section: Section): Flow<List<PlacedArtwork>>
+
     /**
-     * LoadMore takes section becasue it needs to know which
-     * department artwork it ll load.
-     * With an era, it loads into that era's list, using that era's cursors
-     * and turn. The feed's are never touched.
+     * Appends the next page after the last held work, into the section's feed
+     * or its era list. On an empty list, resumeAt > 1 starts at that position
+     * and also loads the page before it.
      */
-    suspend fun loadMore(section: Section, size: Int = 20, era: Era? = null) : LoadOutcome
+    suspend fun loadMore(section: Section, size: Int = 20, era: Era? = null, resumeAt: Int = 0) : LoadOutcome
+
+    /** Prepends the page before the first held work of the feed. Exhausted at the top. */
+    suspend fun loadBefore(section: Section, size: Int = 20) : LoadOutcome
 
     /**
      * now count tracks section by section, and era by era.
@@ -59,8 +65,8 @@ interface ArtworkRepository {
     suspend fun loadTimeline(): LoadOutcome
 
     /**
-     * True when every department of this list has reached its end.
-     * Reads cursor rows only, never the network.
+     * True once the server said nothing follows this list. Kept in memory only:
+     * after a restart it is false until one request finds the end again.
      */
     suspend fun isExhausted(section: Section, era: Era? = null): Boolean
 }

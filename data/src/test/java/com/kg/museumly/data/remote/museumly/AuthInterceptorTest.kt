@@ -87,15 +87,24 @@ class AuthInterceptorTest
     }
 
     @Test
-    fun metPathGetsNoHeaderAndItsUnauthorizedKeepsTheToken() {
-        val store: FakeAuthTokenStore = FakeAuthTokenStore(VALID_TOKEN)
-        server.enqueue(MockResponse().setResponseCode(401))
-
-        call(store, "/met/artworks?department=11")
-
-        val recorded: RecordedRequest = server.takeRequest()
-        assertNull(recorded.getHeader("Authorization"))
+    fun listAndArtworkPathsGetNoHeaderAndTheirUnauthorizedKeepsTheToken() {
+        val store = FakeAuthTokenStore(VALID_TOKEN)
+        for (path in listOf("/artwork-lists/asia?size=1", "/artworks/met/1")) {
+            server.enqueue(MockResponse().setResponseCode(401))
+            call(store, path)
+            assertNull(server.takeRequest().getHeader("Authorization"))
+        }
         assertEquals(VALID_TOKEN, store.state.value)
+    }
+
+    @Test
+    fun aPathThatOnlyContainsArtworksStillGetsTheToken() {
+        val store = FakeAuthTokenStore(VALID_TOKEN)
+        server.enqueue(MockResponse().setResponseCode(200))
+
+        call(store, "/me/artworks/met/1")
+
+        assertEquals("Bearer $VALID_TOKEN", server.takeRequest().getHeader("Authorization"))
     }
 
     @Test

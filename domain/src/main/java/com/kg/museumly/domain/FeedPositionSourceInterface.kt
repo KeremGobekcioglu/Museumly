@@ -8,15 +8,10 @@ interface FeedPositionSourceInterface {
     suspend fun getLastSection(): Section
     suspend fun setLastSection(section: Section)
 
-    /** Highest page index reached in [section]; 0 if never visited. */
+    /** Furthest server position reached in [section]; 0 if never visited. */
     suspend fun getFrontier(section: Section) : Int
 
-    /**
-     * Highest page index the user has ever reached. Not "where they left
-     * off" — if they swiped to 30 then browsed back to 5 and closed, we
-     * want 30. Going backwards is free; going forwards is the thing worth
-     * remembering. A lower [position] than the stored one is ignored.
-     */
+    /** Forward only: a lower [position] than the stored one is ignored. */
     suspend fun setFrontier(section: Section, position: Int)
 
     /**

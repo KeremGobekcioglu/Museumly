@@ -14,7 +14,8 @@ import androidx.room.PrimaryKey
  *
  * sectionId — the section the work's department maps to. It is used only
  * for the favorites section filter, not for list order. A work's department
- * never changes, so it gets the same sectionId whichever list saved it first.
+ * never changes, so it gets the same sectionId whichever section saved it first.
+ * A work first seen in Highlights holds "featured" until a real section loads it.
  */
 @Entity(
     tableName = "artworks",

@@ -4,17 +4,15 @@ package com.kg.museumly.domain.model
  * Declaration order is timeline order. erasFor() slices with ranges, so
  * reordering entries silently breaks every section's slider.
  *
- * id goes into list keys and cursor keys ("european@1600s"). Renaming one
- * orphans its saved placements and cursors, so treat ids as permanent.
+ * id goes into list keys ("european@1600s"). Renaming one
+ * orphans its saved placements and positions, so treat ids as permanent.
  *
  * Widths are uneven on purpose: ancient art is sparse per year, so BC eras
  * span 500-1000 years; from 1400 on, collections are dense enough for one
  * era per century. Measured on both APIs, 2026-10.
  *
- * The Met only matches a work whose whole date range fits inside the era.
- * A work dated -600..-400 is in neither BC_1000 nor BC_500. This hides about
- * half of Met's Greek & Roman works from the slider. It is expected, not a
- * bug: one wider era wouldn't help, since a Met search serves only 10,000 ids.
+ * A work belongs to the era holding the midpoint of its begin and end years
+ * (ends included), the same for both museums. The server applies this rule.
  */
 enum class Era(val id: String, val begin: Int, val end: Int) {
     // -1_000_000, not -10000: both APIs accept it, and Met Egypt has 41 more works below -10000
@@ -46,6 +44,8 @@ enum class Era(val id: String, val begin: Int, val end: Int) {
         fun erasFor(section: Section?): List<Era> {
             val range: ClosedRange<Era> = when (section) {
                 null -> PREHISTORIC..Y2000
+                // No era lists, so no era screen or slider includes it.
+                Section.FEATURED -> return emptyList()
                 Section.EGYPT_NEAR_EAST -> PREHISTORIC..AD_500
                 Section.GREEK_ROMAN -> PREHISTORIC..AD_0
                 Section.ISLAMIC -> AD_500..Y1900

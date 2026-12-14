@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import com.kg.museumly.data.local.ArtworkDao
 import com.kg.museumly.data.local.MuseumDatabase
-import com.kg.museumly.data.local.ProviderCursorDao
+import com.kg.museumly.data.local.MIGRATION_9_10
 import com.kg.museumly.data.local.detail.ArtworkDetailDao
 import com.kg.museumly.data.local.favorites.FavoritesDao
 import com.kg.museumly.data.local.placement.PlacementDao
@@ -21,10 +21,8 @@ import javax.inject.Singleton
 object DatabaseModule {
 
     /**
-     * fallbackToDestructiveMigration(true): while the schema is churning,
-     * a version bump drops and recreates every table instead of needing a
-     * migration. Every table is wiped, favorites included. Replace this with
-     * real migrations before release.
+     * 9 → 10 is a real migration that keeps favorites. Any other version jump
+     * still wipes every table; replace that before release.
      */
     @Provides
     @Singleton
@@ -34,7 +32,8 @@ object DatabaseModule {
                 context,
                 MuseumDatabase::class.java,
                 "museum_db"
-            ).fallbackToDestructiveMigration(true)
+            ).addMigrations(MIGRATION_9_10)
+            .fallbackToDestructiveMigration(true)
             .build()
     }
 
@@ -42,12 +41,6 @@ object DatabaseModule {
     fun provideArtworkDao(db: MuseumDatabase) : ArtworkDao
     {
         return db.artworkDao()
-    }
-
-    @Provides
-    fun provideCursorDao(db: MuseumDatabase) : ProviderCursorDao
-    {
-        return db.cursorDao()
     }
 
     @Provides

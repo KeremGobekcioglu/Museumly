@@ -63,7 +63,7 @@ class EraViewModel @Inject constructor(
     private val restored = MutableStateFlow<RestoredIndex?>(null)
     private val tail = MutableStateFlow<TailState>(TailState.Loading)
 
-    // Sections found exhausted. allCount() fills it from the cursor rows,
+    // Sections found exhausted. allCount() asks the repository,
     // loadBatch() keeps it current.
     private val exhausted = MutableStateFlow<Set<Section>>(emptySet())
     private val _effect = Channel<EraEffect>(Channel.BUFFERED)
@@ -166,8 +166,14 @@ class EraViewModel @Inject constructor(
         enterJob = viewModelScope.launch {
             // Count first: DataStore survives a Room wipe, so the saved
             // index can point past the end.
-            val existing: Int = countFor(target)
+            var existing: Int = countFor(target)
             val stored: Int = eraPositionSource.getFrontier(era, target)
+            // After a restart no list is known to be finished, so All can look
+            // shorter than it was. One batch re-learns it before clamping.
+            if (target == null && existing > 0 && stored > existing - 1) {
+                loadBatch()
+                existing = countFor(target)
+            }
             var start: Int = stored
             if (start > existing - 1) {
                 start = existing - 1
@@ -311,13 +317,11 @@ class EraViewModel @Inject constructor(
     }
     /**
      * Length of the All walk as it stands, without loading any lists.
-     * Also fills `exhausted` from the cursor rows, so after a restart the
-     * walk isn't held back by a section that has already run out.
+     * Also fills `exhausted` with the sections already known to be finished.
      */
     private suspend fun allCount() : Int
     {
-        // Step 1: which sections have already run out. Cursor rows only,
-        // no network. Done first, because the walk's length depends on it.
+        // Step 1: which sections have already run out. No network. Done first, because the walk's length depends on it.
         val done: MutableSet<Section> = HashSet()
         for (section in sections) {
             if (repository.isExhausted(section, era)) {
@@ -377,7 +381,7 @@ class EraViewModel @Inject constructor(
         val target: Int = completeRounds(sizes, flags) + perSection
 
         // Step 4: bring each live section up to the target. Sections run
-        // one after another; each loadMore takes the repository's lock itself.
+        // one after another; each loadMore takes that list's lock itself.
         val failures: MutableList<String> = ArrayList()
         for (section in live)
         {

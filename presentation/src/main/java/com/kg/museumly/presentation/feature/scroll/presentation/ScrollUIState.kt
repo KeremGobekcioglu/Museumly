@@ -6,6 +6,8 @@ import com.kg.museumly.domain.model.Section
 data class ScrollUiState(
     val section: Section? = null,     // ← new
     val artworks: List<Artwork> = emptyList(),
+    // Server position of each artwork, same order.
+    val positions: List<Int> = emptyList(),
     val initialPage: Int? = null,
     val tail: TailState = TailState.Loading,
     val isOnline: Boolean = true,
