@@ -4,6 +4,21 @@ import com.kg.museumly.data.local.detail.ArtworkDetailEntity
 import com.kg.museumly.domain.model.ArtworkDetail
 
 object ArtworkDetailMapper {
+    fun toEntity(id: String, detail: ArtworkDetail): ArtworkDetailEntity {
+        return ArtworkDetailEntity(
+            id = id,
+            medium = detail.medium,
+            dimensions = detail.dimensions,
+            creditLine = detail.creditLine,
+            culture = detail.culture,
+            period = detail.period,
+            highResImageUrl = detail.highResImageUrl,
+            artistBio = detail.artistBio,
+            description = detail.description,
+            didYouKnow = detail.didYouKnow,
+        )
+    }
+
     fun toDomain(entity: ArtworkDetailEntity): ArtworkDetail {
         return ArtworkDetail(
             medium = entity.medium,

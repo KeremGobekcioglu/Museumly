@@ -105,14 +105,18 @@ class ArtworkRepositoryImpl @Inject constructor(
             Log.d("REPO", "artwork $id failed: ${e.message}")
             return null
         }
+        val work = BackendArtworkMapper.toDomain(dto)
+        if (work.id != id) return null
         val fetched: ArtworkDetail = BackendArtworkMapper.toDetail(dto)
-        // Without an artwork row there is no known section to store one under.
-        if (artwork != null) {
-            artworkDetailDao.insert(detailEntity(id, fetched))
+        val shown = database.withTransaction {
+            if (artwork == null) {
+                // A list can claim the real section later. IGNORE keeps a concurrent list insert.
+                artworkDao.insertAll(listOf(ArtworkMapper.toEntity(work, Section.FEATURED.id)))
+            }
+            artworkDetailDao.insert(ArtworkDetailMapper.toEntity(id, fetched))
+            artwork ?: checkNotNull(artworkDao.byId(id))
         }
-        val shown: Artwork =
-            if (artwork != null) ArtworkMapper.toDomain(artwork) else BackendArtworkMapper.toDomain(dto)
-        return ArtworkWithDetail(shown, fetched)
+        return ArtworkWithDetail(ArtworkMapper.toDomain(shown), fetched)
     }
 
     override suspend fun byId(id: String): Artwork? {
@@ -214,7 +218,8 @@ class ArtworkRepositoryImpl @Inject constructor(
         for (item in items) {
             val artwork: Artwork = BackendArtworkMapper.toDomain(item.artwork)
             entities.add(ArtworkMapper.toEntity(artwork, scope.section.id))
-            details.add(detailEntity(artwork.id, BackendArtworkMapper.toDetail(item.artwork)))
+            val detail = BackendArtworkMapper.toDetail(item.artwork)
+            details.add(ArtworkDetailMapper.toEntity(artwork.id, detail))
             placements.add(PlacementEntity(artwork.id, item.position, scope.listKey))
         }
         // One transaction: placements need their artworks, and the screen is told once.
@@ -227,21 +232,6 @@ class ArtworkRepositoryImpl @Inject constructor(
             placementDao.insertAll(placements)
         }
         return LoadOutcome.Loaded
-    }
-
-    private fun detailEntity(id: String, detail: ArtworkDetail): ArtworkDetailEntity {
-        return ArtworkDetailEntity(
-            id = id,
-            medium = detail.medium,
-            dimensions = detail.dimensions,
-            creditLine = detail.creditLine,
-            culture = detail.culture,
-            period = detail.period,
-            highResImageUrl = detail.highResImageUrl,
-            artistBio = detail.artistBio,
-            description = detail.description,
-            didYouKnow = detail.didYouKnow,
-        )
     }
 
     override suspend fun count(section: Section, era: Era?): Int {

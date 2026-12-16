@@ -2,9 +2,12 @@ package com.kg.museumly.data
 
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.kg.museumly.data.local.ArtworkMapper
 import com.kg.museumly.data.local.MuseumDatabase
 import com.kg.museumly.data.local.favorites.FavoriteEntity
+import com.kg.museumly.data.remote.museum.BackendArtworkMapper
 import com.kg.museumly.data.testutil.FakeArtworkListApi
+import com.kg.museumly.data.testutil.sampleDto
 import com.kg.museumly.domain.LoadOutcome
 import com.kg.museumly.domain.model.Era
 import com.kg.museumly.domain.model.Section
@@ -242,6 +245,50 @@ class ArtworkRepositoryImplTest {
 
         api.failing = true
         assertNull(repository.artworkWithDetail("met:unknown"))
+    }
+
+    @Test
+    fun `a favorite opened from detail appears in All before its section loads`() = runTest {
+        val repository = repository()
+        val id = "met:w1"
+        assertNotNull(repository.artworkWithDetail(id))
+        repository.setFavorite(id, true)
+
+        assertEquals(listOf(id), repository.getFavorites(null).first().map { it.id })
+        assertEquals("featured", sectionOf(id))
+        assertTrue(repository.getFavorites(Section.ASIA).first().isEmpty())
+        assertTrue(repository.positions(Section.FEATURED).isEmpty())
+
+        api.put("asia", listOf(1), prefix = "w")
+        repository.loadMore(Section.ASIA)
+        assertEquals(listOf(id), repository.getFavorites(Section.ASIA).first().map { it.id })
+    }
+
+    @Test
+    fun `a detail fetched without a list can be reopened offline`() = runTest {
+        val repository = repository()
+        val id = "cleveland:74228"
+        val fetched = repository.artworkWithDetail(id)
+        assertNotNull(fetched)
+
+        api.failing = true
+        assertEquals(fetched, repository.artworkWithDetail(id))
+        assertEquals(listOf("artwork cleveland/74228"), api.requests)
+    }
+
+    @Test
+    fun `fetching a missing detail keeps the known section and measured ratio`() = runTest {
+        val repository = repository()
+        val artwork = BackendArtworkMapper.toDomain(sampleDto())
+        database.artworkDao().insertAll(listOf(ArtworkMapper.toEntity(artwork, "asia")))
+        repository.rememberAspectRatio(artwork.id, 1.5f)
+
+        val fetched = repository.artworkWithDetail(artwork.id)
+
+        assertEquals(1.5f, fetched?.artwork?.aspectRatio)
+        assertEquals(1.5f, repository.byId(artwork.id)?.aspectRatio)
+        assertEquals("asia", sectionOf(artwork.id))
+        assertNotNull(database.artworkDetailDao().getById(artwork.id))
     }
 
     @Test
