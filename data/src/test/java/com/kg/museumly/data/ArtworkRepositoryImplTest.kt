@@ -11,6 +11,7 @@ import com.kg.museumly.data.local.shares.ShareEntity
 import com.kg.museumly.data.local.shares.ShareState
 import com.kg.museumly.data.remote.museum.BackendArtworkMapper
 import com.kg.museumly.data.testutil.FakeArtworkListApi
+import com.kg.museumly.data.testutil.FakeLibraryApi
 import com.kg.museumly.data.testutil.FakeTokenStore
 import com.kg.museumly.data.testutil.sampleDto
 import com.kg.museumly.domain.AuthTokenStoreInterface
@@ -59,7 +60,9 @@ class ArtworkRepositoryImplTest {
             ApplicationProvider.getApplicationContext(),
             MuseumDatabase::class.java,
         ).allowMainThreadQueries().build()
-        syncer = FavoritesAndSharesSyncer(database, database.favoritesDao(), database.sharesDao(), tokens)
+        syncer = FavoritesAndSharesSyncer(
+            database, database.favoritesDao(), database.sharesDao(), tokens, FakeLibraryApi()
+        )
     }
 
     @After

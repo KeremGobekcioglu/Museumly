@@ -26,6 +26,15 @@ interface SharesDao {
     @Upsert
     suspend fun upsert(item: ShareEntity)
 
+    @Query("""
+        UPDATE shares SET state = 'SYNCED'
+        WHERE owner = :owner AND artworkId = :id AND state = 'PENDING_ADD' AND sharedAt = :at
+    """)
+    suspend fun confirmAdd(owner: String, id: String, at: Long)
+
+    @Query("DELETE FROM shares WHERE owner = :owner AND artworkId = :id")
+    suspend fun deleteRejected(owner: String, id: String)
+
     @Query("SELECT * FROM shares WHERE owner = ''")
     suspend fun guestRows(): List<ShareEntity>
 

@@ -43,6 +43,18 @@ interface FavoritesDao {
     """)
     suspend fun markPendingRemove(owner: String, id: String, at: Long)
 
+    @Query("""
+        UPDATE favorites SET state = 'SYNCED'
+        WHERE owner = :owner AND artworkId = :id AND state = 'PENDING_ADD' AND favoritedAt = :at
+    """)
+    suspend fun confirmAdd(owner: String, id: String, at: Long)
+
+    @Query("""
+        DELETE FROM favorites
+        WHERE owner = :owner AND artworkId = :id AND state = 'PENDING_REMOVE' AND favoritedAt = :at
+    """)
+    suspend fun confirmRemoval(owner: String, id: String, at: Long)
+
     @Query("DELETE FROM favorites WHERE owner = :owner AND artworkId = :id")
     suspend fun remove(owner: String, id: String)
 

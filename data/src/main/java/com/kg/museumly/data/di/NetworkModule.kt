@@ -3,6 +3,7 @@ package com.kg.museumly.data.di
 import com.kg.museumly.data.BuildConfig
 import com.kg.museumly.data.remote.museum.ArtworkListApi
 import com.kg.museumly.data.remote.museumly.AuthInterceptor
+import com.kg.museumly.data.remote.museumly.LibraryApi
 import com.kg.museumly.data.remote.museumly.MuseumlyApi
 import dagger.Module
 import dagger.Provides
@@ -85,6 +86,14 @@ object NetworkModule
         return retrofit.create(MuseumlyApi::class.java)
     }
 
+
+    @Provides @Singleton
+    fun provideLibraryApi(
+        @MuseumlyHttpClient okHttpClient: OkHttpClient,
+        json: Json,
+    ): LibraryApi =
+        buildRetrofit(BuildConfig.API_BASE_URL, okHttpClient, json)
+            .create(LibraryApi::class.java)
 
     // Uses the backend client, but AuthInterceptor skips these routes: no token, no 401 handling.
     @Provides @Singleton

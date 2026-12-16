@@ -4,8 +4,27 @@ import androidx.room.Dao
 import androidx.room.Query
 import androidx.room.Upsert
 
+// A snapshot for one request, never persisted separately from the original rows.
+data class PendingChange(
+    val artworkId: String,
+    val atMillis: Long,
+    val isShare: Boolean,
+    val isRemoval: Boolean
+)
+
 @Dao
 interface FavoritesAndSharesDao {
+    @Query("""
+        SELECT artworkId, favoritedAt AS atMillis, 0 AS isShare, state = 'PENDING_REMOVE' AS isRemoval
+        FROM favorites WHERE owner = :owner AND state != 'SYNCED'
+        UNION ALL
+        SELECT artworkId, sharedAt AS atMillis, 1 AS isShare, 0 AS isRemoval
+        FROM shares WHERE owner = :owner AND state = 'PENDING_ADD'
+        ORDER BY atMillis, artworkId, isShare
+        LIMIT :limit
+    """)
+    suspend fun pendingChanges(owner: String, limit: Int): List<PendingChange>
+
     @Query("SELECT version FROM library_sync WHERE owner = :owner")
     suspend fun version(owner: String): Long?
 
