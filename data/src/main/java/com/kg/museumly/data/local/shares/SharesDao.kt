@@ -25,4 +25,10 @@ interface SharesDao {
 
     @Upsert
     suspend fun upsert(item: ShareEntity)
+
+    @Query("SELECT * FROM shares WHERE owner = ''")
+    suspend fun guestRows(): List<ShareEntity>
+
+    @Query("DELETE FROM shares WHERE owner = ''")
+    suspend fun deleteGuestRows()
 }

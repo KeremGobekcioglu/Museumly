@@ -9,9 +9,9 @@ import com.kg.museumly.data.local.favorites.FavoriteEntity
 import com.kg.museumly.data.local.favorites.FavoriteState
 import com.kg.museumly.data.local.shares.ShareEntity
 import com.kg.museumly.data.local.shares.ShareState
-import com.kg.museumly.data.local.tokenWithPayload
 import com.kg.museumly.data.remote.museum.BackendArtworkMapper
 import com.kg.museumly.data.testutil.FakeArtworkListApi
+import com.kg.museumly.data.testutil.FakeTokenStore
 import com.kg.museumly.data.testutil.sampleDto
 import com.kg.museumly.domain.AuthTokenStoreInterface
 import com.kg.museumly.domain.LoadOutcome
@@ -20,8 +20,8 @@ import com.kg.museumly.domain.model.Section
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -50,16 +50,8 @@ class ArtworkRepositoryImplTest {
 
     private lateinit var database: MuseumDatabase
     private val api = FakeArtworkListApi()
-    private val tokens = object : AuthTokenStoreInterface {
-        override val token = MutableStateFlow<String?>(null)
-        override suspend fun save(token: String) { this.token.value = token }
-        override suspend fun clear() { token.value = null }
-        override suspend fun clearIf(expected: String) { token.compareAndSet(expected, null) }
-    }
-
-    private suspend fun signIn(user: String) {
-        tokens.save(tokenWithPayload("""{"sub":"$user","exp":4102444800}"""))
-    }
+    private val tokens = FakeTokenStore()
+    private lateinit var syncer: FavoritesAndSharesSyncer
 
     @Before
     fun setUp() {
@@ -67,6 +59,7 @@ class ArtworkRepositoryImplTest {
             ApplicationProvider.getApplicationContext(),
             MuseumDatabase::class.java,
         ).allowMainThreadQueries().build()
+        syncer = FavoritesAndSharesSyncer(database, database.favoritesDao(), database.sharesDao(), tokens)
     }
 
     @After
@@ -74,7 +67,7 @@ class ArtworkRepositoryImplTest {
         database.close()
     }
 
-    private fun repository(): ArtworkRepositoryImpl {
+    private fun repository(tokenStore: AuthTokenStoreInterface = tokens): ArtworkRepositoryImpl {
         return ArtworkRepositoryImpl(
             database = database,
             artworkDao = database.artworkDao(),
@@ -85,7 +78,8 @@ class ArtworkRepositoryImplTest {
             placementDao = database.placementDao(),
             sharesDao = database.sharesDao(),
             favoritesAndSharesDao = database.favoritesAndSharesDao(),
-            tokenStore = tokens,
+            syncer = syncer,
+            tokenStore = tokenStore,
         )
     }
 
@@ -348,6 +342,36 @@ class ArtworkRepositoryImplTest {
     }
 
     @Test
+    fun `guest favorite committed after sign-in hand-over reaches the account`() = runBlocking {
+        tapAcrossSignIn { setFavorite("met:1", true) }
+        assertNull(database.favoritesDao().row("", "met:1"))
+        assertEquals(FavoriteState.PENDING_ADD, database.favoritesDao().row("alice", "met:1")?.state)
+    }
+
+    @Test
+    fun `guest share committed after sign-in hand-over reaches the account`() = runBlocking {
+        tapAcrossSignIn { markShared("met:1") }
+        assertNull(database.sharesDao().row("", "met:1"))
+        assertEquals(ShareState.PENDING_ADD, database.sharesDao().row("alice", "met:1")?.state)
+    }
+
+    private suspend fun tapAcrossSignIn(tap: suspend ArtworkRepositoryImpl.() -> Unit) {
+        repository().artworkWithDetail("met:1")
+        // Freeze the tap's first owner snapshot while sign-in finishes its transfer.
+        val delayedStore = object : AuthTokenStoreInterface by tokens {
+            override val token = flow {
+                val captured = tokens.token.value
+                if (captured == null) {
+                    tokens.signIn("alice")
+                    syncer.transferGuestRows("alice")
+                }
+                emit(captured)
+            }
+        }
+        repository(delayedStore).tap()
+    }
+
+    @Test
     fun `guest removal deletes the row while signed-in removal waits for sync`() = runBlocking {
         val repository = repository()
         val id = "met:1"
@@ -356,7 +380,7 @@ class ArtworkRepositoryImplTest {
         repository.setFavorite(id, false)
         assertNull(database.favoritesDao().row("", id))
 
-        signIn("alice")
+        tokens.signIn("alice")
         repository.setFavorite(id, true)
         assertEquals(FavoriteState.PENDING_ADD, database.favoritesDao().row("alice", id)?.state)
         repository.setFavorite(id, false)
@@ -373,13 +397,13 @@ class ArtworkRepositoryImplTest {
         val repository = repository()
         val id = "met:1"
         repository.artworkWithDetail(id)
-        signIn("alice")
+        tokens.signIn("alice")
         repository.setFavorite(id, true)
         repository.markShared(id)
 
         repository.getFavoritesIds().test {
             assertEquals(setOf(id), awaitItem())
-            signIn("bob")
+            tokens.signIn("bob")
             assertEquals(emptySet<String>(), awaitItem())
             assertTrue(repository.getSharedIds().first().isEmpty())
             assertTrue(repository.getFavorites(null).first().isEmpty())
@@ -388,7 +412,7 @@ class ArtworkRepositoryImplTest {
             tokens.clear()
             assertEquals(emptySet<String>(), awaitItem())
             assertTrue(repository.getSharedIds().first().isEmpty())
-            signIn("alice")
+            tokens.signIn("alice")
             assertEquals(setOf(id), awaitItem())
             assertEquals(setOf(id), repository.getSharedIds().first())
             assertEquals(listOf(id), repository.getShared(null).first().map { it.id })
@@ -401,7 +425,7 @@ class ArtworkRepositoryImplTest {
         val repository = repository()
         val id = "met:1"
         repository.artworkWithDetail(id)
-        signIn("alice")
+        tokens.signIn("alice")
         val future = 4102444800000L
         database.favoritesDao().upsert(FavoriteEntity("alice", id, future))
         database.sharesDao().upsert(ShareEntity("alice", id, 1L, ShareState.SYNCED))

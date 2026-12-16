@@ -66,6 +66,7 @@ class ArtworkRepositoryImpl @Inject constructor(
     private val placementDao: PlacementDao,
     private val sharesDao: SharesDao,
     private val favoritesAndSharesDao: FavoritesAndSharesDao,
+    private val syncer: FavoritesAndSharesSyncer,
     tokenStore: AuthTokenStoreInterface
 ) : ArtworkRepository {
     private val currentUserId = tokenStore.currentUserId()
@@ -278,6 +279,7 @@ class ArtworkRepositoryImpl @Inject constructor(
                 else -> favoritesDao.markPendingRemove(owner, id, nextChangeTime(owner))
             }
         }
+        transferIfSignedInDuringWrite(owner)
     }
 
     override suspend fun favoritesCount(): Int {
@@ -306,6 +308,14 @@ class ArtworkRepositoryImpl @Inject constructor(
             if (artworkDao.byId(id) == null) return@withTransaction
             sharesDao.upsert(ShareEntity(owner, id, nextChangeTime(owner)))
         }
+        transferIfSignedInDuringWrite(owner)
+    }
+
+    private suspend fun transferIfSignedInDuringWrite(owner: String) {
+        if (owner != GUEST_USER_ID) return
+        // Sign-in may have transferred the previous guest rows before this tap committed.
+        val userId = currentUserId.first()
+        if (userId != GUEST_USER_ID) syncer.transferGuestRows(userId)
     }
 
     // Called inside the write transaction so simultaneous taps cannot reuse a timestamp.

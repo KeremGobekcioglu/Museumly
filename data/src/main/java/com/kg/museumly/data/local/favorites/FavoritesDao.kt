@@ -45,4 +45,10 @@ interface FavoritesDao {
 
     @Query("DELETE FROM favorites WHERE owner = :owner AND artworkId = :id")
     suspend fun remove(owner: String, id: String)
+
+    @Query("SELECT * FROM favorites WHERE owner = ''")
+    suspend fun guestRows(): List<FavoriteEntity>
+
+    @Query("DELETE FROM favorites WHERE owner = ''")
+    suspend fun deleteGuestRows()
 }

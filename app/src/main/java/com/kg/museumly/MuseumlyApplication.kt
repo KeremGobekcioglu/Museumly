@@ -4,13 +4,26 @@ import android.app.Application
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import com.kg.museumly.domain.GuestTransfer
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import javax.inject.Inject
-import javax.inject.Singleton
 
 @HiltAndroidApp
 class Museumly : Application(), SingletonImageLoader.Factory {
     @Inject lateinit var imageLoader: ImageLoader
+    @Inject lateinit var guestTransfer: GuestTransfer
+
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onCreate() {
+        super.onCreate()
+        applicationScope.launch { guestTransfer.observeSignIns() }
+    }
+
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         return imageLoader
     }
