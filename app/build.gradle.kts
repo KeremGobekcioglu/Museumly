@@ -65,6 +65,11 @@ dependencies {
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
 
+    // WorkManager configuration and foreground sync
+    implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.hilt.work)
+    implementation(libs.androidx.lifecycle.process)
+
     // AdMob
     //implementation(libs.play.services.ads)
 }
