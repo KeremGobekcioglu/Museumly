@@ -1,12 +1,11 @@
 package com.kg.museumly.data.local
 
 import android.content.Context
-import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
-import kotlinx.coroutines.flow.first
+import com.kg.museumly.data.di.DatabaseModule
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -14,7 +13,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,18 +20,18 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 
-/** Builds a real version 9 file from the exported schema, then opens it with the migration. */
+/** Create historical databases from the Room schemas without changing production migrations. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class MigrationTest {
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
-    private fun createVersion9(name: String, fill: (SupportSQLiteDatabase) -> Unit) {
+    private fun createDatabase(name: String, version: Int, fill: (SupportSQLiteDatabase) -> Unit) {
         val schema: JsonObject = Json.parseToJsonElement(
-            File("schemas/com.kg.museumly.data.local.MuseumDatabase/9.json").readText()
+            File("schemas/com.kg.museumly.data.local.MuseumDatabase/$version.json").readText()
         ).jsonObject.getValue("database").jsonObject
-        val callback = object : SupportSQLiteOpenHelper.Callback(9) {
+        val callback = object : SupportSQLiteOpenHelper.Callback(version) {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 for (entity in schema.getValue("entities").jsonArray.map { it.jsonObject }) {
                     val table: String = entity.getValue("tableName").jsonPrimitive.content
@@ -42,7 +40,6 @@ class MigrationTest {
                     db.execSQL(sql(entity))
                     entity["indices"]?.jsonArray?.forEach { db.execSQL(sql(it.jsonObject)) }
                 }
-                fill(db)
             }
 
             override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
@@ -50,12 +47,12 @@ class MigrationTest {
         val helper = FrameworkSQLiteOpenHelperFactory().create(
             SupportSQLiteOpenHelper.Configuration.builder(context).name(name).callback(callback).build()
         )
-        helper.writableDatabase.close()
+        helper.use { fill(it.writableDatabase) }
     }
 
     @Test
-    fun `9 to 10 keeps favorites and shared and drops the old feed rows`() = runTest {
-        createVersion9("migration_test") { db ->
+    fun `9 to 10 keeps favorites and shared and drops the old feed rows`() {
+        createDatabase("migration_test", 9) { db ->
             for (id in listOf("met:fav", "cleveland:shared", "met:feedOnly")) {
                 db.execSQL(
                     "INSERT INTO artworks (id, providerId, sectionId, title, imageUrl) " +
@@ -67,21 +64,44 @@ class MigrationTest {
             db.execSQL("INSERT INTO favorites (artworkId, favoritedAt) VALUES ('met:fav', 1)")
             db.execSQL("INSERT INTO shared (artworkId, sharedAt) VALUES ('cleveland:shared', 1)")
             db.execSQL("INSERT INTO provider_cursors (providerId, next) VALUES ('met:6', '3')")
+
+            // Exercise 9 -> 10 directly, independent of the current Room version.
+            MIGRATION_9_10.migrate(db)
+            fun ids(query: String): List<String> = db.query(query).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) add(cursor.getString(0))
+                }
+            }
+
+            assertEquals(listOf("met:fav"), ids("SELECT artworkId FROM favorites"))
+            assertEquals(listOf("cleveland:shared"), ids("SELECT artworkId FROM shared"))
+            val kept = listOf("cleveland:shared", "met:fav")
+            assertEquals(kept, ids("SELECT id FROM artworks ORDER BY id"))
+            assertEquals(kept, ids("SELECT id FROM artwork_details ORDER BY id"))
+            assertEquals(emptyList<String>(), ids("SELECT artworkId FROM placements"))
+            assertEquals(emptyList<String>(), ids("SELECT name FROM sqlite_master WHERE name = 'provider_cursors'"))
+        }
+    }
+
+    @Test
+    fun `10 to 11 rebuilds the database with empty owner tables and no version`() = runTest {
+        createDatabase("museum_db", 10) { db ->
+            db.execSQL("INSERT INTO artworks (id, providerId, sectionId, title, imageUrl) VALUES ('met:1', 'met', 'asia', 't', 'u')")
+            db.execSQL("INSERT INTO favorites VALUES ('met:1', 1)")
+            db.execSQL("INSERT INTO shared VALUES ('met:1', 2)")
         }
 
-        // No destructive fallback here: a broken migration must fail the test.
-        val database = Room.databaseBuilder(context, MuseumDatabase::class.java, "migration_test")
-            .addMigrations(MIGRATION_9_10)
-            .allowMainThreadQueries()
-            .build()
-
-        assertEquals(listOf("met:fav"), database.favoritesDao().getFavorites(null).first().map { it.id })
-        assertEquals(listOf("cleveland:shared"), database.sharedDao().getShared(null).first().map { it.id })
-        assertNotNull(database.artworkDetailDao().getById("met:fav"))
-        assertNotNull(database.artworkDetailDao().getById("cleveland:shared"))
-        assertNull(database.artworkDao().byId("met:feedOnly"))
-        assertNull(database.artworkDetailDao().getById("met:feedOnly"))
-        assertEquals(0, database.placementDao().count("asia"))
-        database.close()
+        val database = DatabaseModule.provideDatabase(context)
+        try {
+            assertNull(database.artworkDao().byId("met:1"))
+            assertEquals(0, database.favoritesDao().count(""))
+            assertNull(database.sharesDao().row("", "met:1"))
+            assertNull(database.favoritesAndSharesDao().version("alice"))
+            database.openHelper.readableDatabase.query(
+                "SELECT name FROM sqlite_master WHERE name = 'shared'"
+            ).use { assertEquals(0, it.count) }
+        } finally {
+            database.close()
+        }
     }
 }

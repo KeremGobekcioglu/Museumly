@@ -2,18 +2,25 @@ package com.kg.museumly.data
 
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import app.cash.turbine.test
 import com.kg.museumly.data.local.ArtworkMapper
 import com.kg.museumly.data.local.MuseumDatabase
 import com.kg.museumly.data.local.favorites.FavoriteEntity
+import com.kg.museumly.data.local.favorites.FavoriteState
+import com.kg.museumly.data.local.shares.ShareEntity
+import com.kg.museumly.data.local.shares.ShareState
+import com.kg.museumly.data.local.tokenWithPayload
 import com.kg.museumly.data.remote.museum.BackendArtworkMapper
 import com.kg.museumly.data.testutil.FakeArtworkListApi
 import com.kg.museumly.data.testutil.sampleDto
+import com.kg.museumly.domain.AuthTokenStoreInterface
 import com.kg.museumly.domain.LoadOutcome
 import com.kg.museumly.domain.model.Era
 import com.kg.museumly.domain.model.Section
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -43,6 +50,16 @@ class ArtworkRepositoryImplTest {
 
     private lateinit var database: MuseumDatabase
     private val api = FakeArtworkListApi()
+    private val tokens = object : AuthTokenStoreInterface {
+        override val token = MutableStateFlow<String?>(null)
+        override suspend fun save(token: String) { this.token.value = token }
+        override suspend fun clear() { token.value = null }
+        override suspend fun clearIf(expected: String) { token.compareAndSet(expected, null) }
+    }
+
+    private suspend fun signIn(user: String) {
+        tokens.save(tokenWithPayload("""{"sub":"$user","exp":4102444800}"""))
+    }
 
     @Before
     fun setUp() {
@@ -66,7 +83,9 @@ class ArtworkRepositoryImplTest {
             seedSource = SeedSource(),
             favoritesDao = database.favoritesDao(),
             placementDao = database.placementDao(),
-            sharedDao = database.sharedDao(),
+            sharesDao = database.sharesDao(),
+            favoritesAndSharesDao = database.favoritesAndSharesDao(),
+            tokenStore = tokens,
         )
     }
 
@@ -293,8 +312,9 @@ class ArtworkRepositoryImplTest {
 
     @Test
     fun `setFavorite does not wait for a load in flight`() = runBlocking {
-        api.gate = CompletableDeferred()
         val repository = repository()
+        repository.artworkWithDetail("met:1")
+        api.gate = CompletableDeferred()
         val load: Job = launch(Dispatchers.Default) { repository.loadMore(Section.ASIA) }
 
         val finished: Unit? = withTimeoutOrNull(2_000.milliseconds) {
@@ -304,6 +324,7 @@ class ArtworkRepositoryImplTest {
         assertNotNull("setFavorite waited for the load to finish", finished)
         api.gate?.complete(Unit)
         load.join()
+        assertEquals(setOf("met:1"), repository.getFavoritesIds().first())
     }
 
     @Test
@@ -327,14 +348,89 @@ class ArtworkRepositoryImplTest {
     }
 
     @Test
+    fun `guest removal deletes the row while signed-in removal waits for sync`() = runBlocking {
+        val repository = repository()
+        val id = "met:1"
+        repository.artworkWithDetail(id)
+        repository.setFavorite(id, true)
+        repository.setFavorite(id, false)
+        assertNull(database.favoritesDao().row("", id))
+
+        signIn("alice")
+        repository.setFavorite(id, true)
+        assertEquals(FavoriteState.PENDING_ADD, database.favoritesDao().row("alice", id)?.state)
+        repository.setFavorite(id, false)
+        assertEquals(FavoriteState.PENDING_REMOVE, database.favoritesDao().row("alice", id)?.state)
+        assertEquals(0, repository.favoritesCount())
+        assertNull(repository.getFavoriteById(id))
+        repository.setFavorite(id, true)
+        assertEquals(FavoriteState.PENDING_ADD, database.favoritesDao().row("alice", id)?.state)
+        assertEquals(id, repository.getFavoriteById(id)?.id)
+    }
+
+    @Test
+    fun `active grids and profile ids follow account switches without deleting rows`() = runBlocking {
+        val repository = repository()
+        val id = "met:1"
+        repository.artworkWithDetail(id)
+        signIn("alice")
+        repository.setFavorite(id, true)
+        repository.markShared(id)
+
+        repository.getFavoritesIds().test {
+            assertEquals(setOf(id), awaitItem())
+            signIn("bob")
+            assertEquals(emptySet<String>(), awaitItem())
+            assertTrue(repository.getSharedIds().first().isEmpty())
+            assertTrue(repository.getFavorites(null).first().isEmpty())
+            assertTrue(repository.getShared(null).first().isEmpty())
+            assertEquals(0, repository.favoritesCount())
+            tokens.clear()
+            assertEquals(emptySet<String>(), awaitItem())
+            assertTrue(repository.getSharedIds().first().isEmpty())
+            signIn("alice")
+            assertEquals(setOf(id), awaitItem())
+            assertEquals(setOf(id), repository.getSharedIds().first())
+            assertEquals(listOf(id), repository.getShared(null).first().map { it.id })
+            assertEquals(listOf(id), repository.getFavorites(null).first().map { it.id })
+        }
+    }
+
+    @Test
+    fun `re-sharing queues an add after the latest pending favorite even if the clock went back`() = runBlocking {
+        val repository = repository()
+        val id = "met:1"
+        repository.artworkWithDetail(id)
+        signIn("alice")
+        val future = 4102444800000L
+        database.favoritesDao().upsert(FavoriteEntity("alice", id, future))
+        database.sharesDao().upsert(ShareEntity("alice", id, 1L, ShareState.SYNCED))
+
+        repository.markShared(id)
+        assertEquals(ShareEntity("alice", id, future + 1), database.sharesDao().row("alice", id))
+        repository.setFavorite(id, false)
+        assertEquals(future + 2, database.favoritesDao().row("alice", id)?.favoritedAt)
+    }
+
+    @Test
+    fun `missing artworks cannot create orphan favorites or shares`() = runTest {
+        val repository = repository()
+        repository.setFavorite("met:missing", true)
+        repository.markShared("met:missing")
+        assertTrue(repository.getFavoritesIds().first().isEmpty())
+        assertTrue(repository.getSharedIds().first().isEmpty())
+        assertTrue(api.requests.isEmpty())
+    }
+
+    @Test
     fun `favorites are newest first and filtered by section`() = runTest {
         api.put("asia", listOf(1), prefix = "a")
         api.put("european", listOf(1), prefix = "e")
         val repository = repository()
         repository.loadMore(Section.ASIA)
         repository.loadMore(Section.EUROPEAN)
-        database.favoritesDao().insert(FavoriteEntity("met:a1", favoritedAt = 100))
-        database.favoritesDao().insert(FavoriteEntity("met:e1", favoritedAt = 200))
+        database.favoritesDao().upsert(FavoriteEntity("", "met:a1", favoritedAt = 100))
+        database.favoritesDao().upsert(FavoriteEntity("", "met:e1", favoritedAt = 200))
 
         assertEquals(listOf("met:e1", "met:a1"), repository.getFavorites(null).first().map { it.id })
         assertEquals(listOf("met:a1"), repository.getFavorites(Section.ASIA).first().map { it.id })
