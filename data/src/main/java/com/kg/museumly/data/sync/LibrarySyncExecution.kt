@@ -1,4 +1,4 @@
-package com.kg.museumly.data
+package com.kg.museumly.data.sync
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock

@@ -1,10 +1,11 @@
-package com.kg.museumly.data
+package com.kg.museumly.data.sync
 
 import android.content.Context
 import android.util.Log
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.kg.museumly.data.BuildConfig
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 @HiltWorker

@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker.Result as WorkResult
 import androidx.work.WorkerParameters
+import com.kg.museumly.data.sync.LibrarySyncExecution
+import com.kg.museumly.data.sync.LibrarySyncWorker
+import com.kg.museumly.data.sync.SyncResult
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking

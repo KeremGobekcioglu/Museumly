@@ -20,6 +20,8 @@ import com.kg.museumly.data.remote.museumly.LibraryChangesResponse
 import com.kg.museumly.data.remote.museumly.LibraryDto
 import com.kg.museumly.data.remote.museumly.LibraryEntryDto
 import com.kg.museumly.data.remote.museumly.RejectedChangeDto
+import com.kg.museumly.data.sync.FavoritesAndSharesSyncer
+import com.kg.museumly.data.sync.SyncResult
 import com.kg.museumly.data.testutil.FakeLibraryApi
 import com.kg.museumly.data.testutil.FakeLibraryApi.Pull
 import com.kg.museumly.data.testutil.FakeTokenStore

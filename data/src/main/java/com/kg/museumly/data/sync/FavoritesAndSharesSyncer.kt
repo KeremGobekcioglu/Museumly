@@ -1,4 +1,4 @@
-package com.kg.museumly.data
+package com.kg.museumly.data.sync
 
 import android.database.sqlite.SQLiteException
 import android.util.Log
@@ -39,6 +39,7 @@ import java.time.Instant
 import java.time.format.DateTimeParseException
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.collections.iterator
 
 enum class SyncResult { SUCCESS, RETRY, FAILURE }
 

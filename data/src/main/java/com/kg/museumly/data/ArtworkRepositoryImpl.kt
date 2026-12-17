@@ -23,6 +23,7 @@ import com.kg.museumly.data.remote.museum.ArtworkListApi
 import com.kg.museumly.data.remote.museum.BackendArtworkMapper
 import com.kg.museumly.data.remote.museum.ListItemDto
 import com.kg.museumly.data.remote.museum.ListPageDto
+import com.kg.museumly.data.sync.FavoritesAndSharesSyncer
 import com.kg.museumly.domain.ArtworkRepository
 import com.kg.museumly.domain.AuthTokenStoreInterface
 import com.kg.museumly.domain.LoadOutcome

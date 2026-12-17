@@ -10,6 +10,7 @@ import com.kg.museumly.data.local.favorites.FavoriteState
 import com.kg.museumly.data.local.shares.ShareEntity
 import com.kg.museumly.data.local.shares.ShareState
 import com.kg.museumly.data.remote.museum.BackendArtworkMapper
+import com.kg.museumly.data.sync.FavoritesAndSharesSyncer
 import com.kg.museumly.data.testutil.FakeArtworkListApi
 import com.kg.museumly.data.testutil.FakeLibraryApi
 import com.kg.museumly.data.testutil.FakeTokenStore

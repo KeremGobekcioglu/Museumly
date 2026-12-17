@@ -2,7 +2,7 @@ package com.kg.museumly.data.di
 
 import com.kg.museumly.data.ArtworkRepositoryImpl
 import com.kg.museumly.data.AuthRepositoryImpl
-import com.kg.museumly.data.FavoritesAndSharesSyncer
+import com.kg.museumly.data.sync.FavoritesAndSharesSyncer
 import com.kg.museumly.data.ProfileRepositoryImpl
 import com.kg.museumly.domain.ArtworkRepository
 import com.kg.museumly.domain.AuthRepository
