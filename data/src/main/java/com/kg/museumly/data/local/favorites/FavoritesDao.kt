@@ -34,6 +34,12 @@ interface FavoritesDao {
     @Query("SELECT * FROM favorites WHERE owner = :owner AND artworkId = :id")
     suspend fun row(owner: String, id: String): FavoriteEntity?
 
+    @Query("SELECT * FROM favorites WHERE owner = :owner")
+    suspend fun rowsForOwner(owner: String): List<FavoriteEntity>
+
+    @Query("DELETE FROM favorites WHERE owner = :owner AND artworkId = :id AND state = 'SYNCED'")
+    suspend fun deleteSynced(owner: String, id: String)
+
     @Upsert
     suspend fun upsert(item: FavoriteEntity)
 

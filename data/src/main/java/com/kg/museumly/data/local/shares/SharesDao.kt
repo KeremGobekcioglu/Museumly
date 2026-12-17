@@ -23,6 +23,12 @@ interface SharesDao {
     @Query("SELECT * FROM shares WHERE owner = :owner AND artworkId = :id")
     suspend fun row(owner: String, id: String): ShareEntity?
 
+    @Query("SELECT * FROM shares WHERE owner = :owner")
+    suspend fun rowsForOwner(owner: String): List<ShareEntity>
+
+    @Query("DELETE FROM shares WHERE owner = :owner AND artworkId = :id AND state = 'SYNCED'")
+    suspend fun deleteSynced(owner: String, id: String)
+
     @Upsert
     suspend fun upsert(item: ShareEntity)
 

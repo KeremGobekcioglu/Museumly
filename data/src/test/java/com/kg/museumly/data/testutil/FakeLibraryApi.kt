@@ -8,8 +8,14 @@ import com.kg.museumly.data.remote.museumly.LibraryDto
 import retrofit2.Response
 
 class FakeLibraryApi : LibraryApi {
+    data class Pull(val owner: String, val ifNoneMatch: String?)
+
     val requests = mutableListOf<LibraryChangesRequest>()
     val owners = mutableListOf<String>()
+    val pulls = mutableListOf<Pull>()
+    var onPull: suspend () -> Response<LibraryDto> = {
+        error("Unexpected pull")
+    }
     var onPush: suspend (LibraryChangesRequest) -> Response<LibraryChangesResponse> = {
         error("Unexpected push")
     }
@@ -24,6 +30,7 @@ class FakeLibraryApi : LibraryApi {
     }
 
     override suspend fun getLibrary(owner: ExpectedOwner, ifNoneMatch: String?): Response<LibraryDto> {
-        error("Unexpected pull")
+        pulls.add(Pull(owner.userId, ifNoneMatch))
+        return onPull()
     }
 }
