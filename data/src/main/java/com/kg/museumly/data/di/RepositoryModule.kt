@@ -13,6 +13,8 @@ import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
+import com.kg.museumly.data.sync.WorkManagerLibrarySyncScheduler
+import com.kg.museumly.domain.LibrarySyncScheduler
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -38,4 +40,10 @@ abstract class RepositoryModule
     abstract fun bindProfileRepository(
         impl: ProfileRepositoryImpl
     ) : ProfileRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindLibrarySyncScheduler(
+        impl: WorkManagerLibrarySyncScheduler
+    ): LibrarySyncScheduler
 }
