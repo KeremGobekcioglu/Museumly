@@ -35,14 +35,14 @@ class Museumly : Application(), SingletonImageLoader.Factory, Configuration.Prov
         super.onCreate()
         applicationScope.launch {
             guestTransfer.observeSignIns()
-            ProcessLifecycleOwner.get().lifecycle.addObserver(
-                ForegroundSyncObserver(
-                    authRepository,
-                    syncScheduler,
-                    applicationScope
-                )
-            )
         }
+        ProcessLifecycleOwner.get().lifecycle.addObserver(
+            ForegroundSyncObserver(
+                authRepository,
+                syncScheduler,
+                applicationScope
+            )
+        )
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
