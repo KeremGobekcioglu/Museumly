@@ -70,4 +70,5 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.mockk)
     testImplementation(libs.androidx.junit)
+    testImplementation(libs.androidx.work.testing)
 }
