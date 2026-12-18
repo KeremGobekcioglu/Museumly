@@ -1,8 +1,10 @@
 package com.kg.museumly.data.local
 
+import android.database.sqlite.SQLiteConstraintException
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.kg.museumly.data.local.favorites.FavoriteEntity
+import com.kg.museumly.data.local.favorites.FavoriteState
 import com.kg.museumly.data.local.favorites.FavoritesDao
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -63,21 +65,28 @@ class FavoritesDaoTest {
         database.close()
     }
 
+    @Test(expected = SQLiteConstraintException::class)
+    fun `a favorite requires its artwork`() = runTest {
+        favoritesDao.upsert(FavoriteEntity("alice", "met:missing", 1L))
+    }
+
     @Test
     fun checkThatInsertWorksAndItemShowsUp() = runTest {
-        favoritesDao.insert(FavoriteEntity("met:1", 1000L))
-        val ids : List<String> = favoritesDao.observeFavoriteIds().first()
+        artworkDao.insertAll(listOf(entity("met:1", "met")))
+        favoritesDao.upsert(FavoriteEntity("alice", "met:1", 1000L))
+        val ids : List<String> = favoritesDao.observeFavoriteIds("alice").first()
         assertEquals(listOf("met:1"), ids)
     }
 
     @Test
     fun removeDeletesOnlyGivenId() = runTest {
-        favoritesDao.insert(FavoriteEntity("met:1", 1000L))
-        favoritesDao.insert(FavoriteEntity("met:2", 2000L))
-        favoritesDao.remove("met:1")
-        assertNull(favoritesDao.byId("met:1"))
-        assertNotNull(favoritesDao.byId("met:2"))
-        assertEquals(1,favoritesDao.count())
+        artworkDao.insertAll(listOf(entity("met:1", "met"), entity("met:2", "met")))
+        favoritesDao.upsert(FavoriteEntity("alice", "met:1", 1000L))
+        favoritesDao.upsert(FavoriteEntity("alice", "met:2", 2000L))
+        favoritesDao.remove("alice", "met:1")
+        assertNull(favoritesDao.row("alice", "met:1"))
+        assertNotNull(favoritesDao.row("alice", "met:2"))
+        assertEquals(1, favoritesDao.count("alice"))
     }
 
     @Test
@@ -89,8 +98,8 @@ class FavoritesDaoTest {
                 entity("met:3", "met"),
             ),
         )
-        favoritesDao.insert(FavoriteEntity("met:2", 1000L))
-        val favorites = favoritesDao.getFavorites(null).first()
+        favoritesDao.upsert(FavoriteEntity("alice", "met:2", 1000L))
+        val favorites = favoritesDao.getFavorites("alice", null).first()
         assertEquals(listOf("met:2"), idsOf(favorites))
     }
 
@@ -102,10 +111,10 @@ class FavoritesDaoTest {
                 entity("met:2", "met", sectionId = "asia"),
             ),
         )
-        favoritesDao.insert(FavoriteEntity("met:1", 1000L))
-        favoritesDao.insert(FavoriteEntity("met:2", 2000L))
-        val asia: List<ArtworkEntity> = favoritesDao.getFavorites("asia").first()
-        val all: List<ArtworkEntity> = favoritesDao.getFavorites(null).first()
+        favoritesDao.upsert(FavoriteEntity("alice", "met:1", 1000L))
+        favoritesDao.upsert(FavoriteEntity("alice", "met:2", 2000L))
+        val asia: List<ArtworkEntity> = favoritesDao.getFavorites("alice", "asia").first()
+        val all: List<ArtworkEntity> = favoritesDao.getFavorites("alice", null).first()
         assertEquals(listOf("met:2"), idsOf(asia))
         assertEquals(2, all.size)
     }
@@ -120,11 +129,11 @@ class FavoritesDaoTest {
             ),
         )
         // Favorited in a different order than they were inserted.
-        favoritesDao.insert(FavoriteEntity("met:2", 1000L))
-        favoritesDao.insert(FavoriteEntity("met:3", 3000L))
-        favoritesDao.insert(FavoriteEntity("met:1", 2000L))
+        favoritesDao.upsert(FavoriteEntity("alice", "met:2", 1000L))
+        favoritesDao.upsert(FavoriteEntity("alice", "met:3", 3000L))
+        favoritesDao.upsert(FavoriteEntity("alice", "met:1", 2000L))
 
-        val favorites: List<ArtworkEntity> = favoritesDao.getFavorites(null).first()
+        val favorites: List<ArtworkEntity> = favoritesDao.getFavorites("alice", null).first()
 
         assertEquals(listOf("met:3", "met:1", "met:2"), idsOf(favorites))
     }
@@ -132,22 +141,54 @@ class FavoritesDaoTest {
     @Test
     fun `a favorite survives the same artwork being inserted again`() = runTest {
         artworkDao.insertAll(listOf(entity("met:1", "met")))
-        favoritesDao.insert(FavoriteEntity("met:1", 1000L))
+        favoritesDao.upsert(FavoriteEntity("alice", "met:1", 1000L))
 
         // Same id arrives again: IGNORE keeps the existing row.
         artworkDao.insertAll(listOf(entity("met:1", "met")))
 
-        val favorites: List<ArtworkEntity> = favoritesDao.getFavorites(null).first()
+        val favorites: List<ArtworkEntity> = favoritesDao.getFavorites("alice", null).first()
 
         assertEquals(listOf("met:1"), idsOf(favorites))
     }
 
     @Test
     fun `inserting the same favorite twice keeps one row`() = runTest {
-        favoritesDao.insert(FavoriteEntity("met:1", 1000L))
-        favoritesDao.insert(FavoriteEntity("met:1", 2000L))
+        artworkDao.insertAll(listOf(entity("met:1", "met")))
+        favoritesDao.upsert(FavoriteEntity("alice", "met:1", 1000L))
+        favoritesDao.upsert(FavoriteEntity("alice", "met:1", 2000L))
 
-        assertEquals(1, favoritesDao.count())
-        assertEquals(2000L, favoritesDao.byId("met:1")?.favoritedAt)
+        assertEquals(1, favoritesDao.count("alice"))
+        assertEquals(2000L, favoritesDao.row("alice", "met:1")?.favoritedAt)
+    }
+
+    @Test
+    fun `owners can favorite the same work without seeing each other's changes`() = runTest {
+        artworkDao.insertAll(listOf(entity("met:1", "met"), entity("met:2", "met")))
+        favoritesDao.upsert(FavoriteEntity("alice", "met:1", 1L))
+        favoritesDao.upsert(FavoriteEntity("bob", "met:1", 2L))
+        favoritesDao.upsert(FavoriteEntity("bob", "met:2", 3L))
+
+        assertEquals(listOf("met:1"), idsOf(favoritesDao.getFavorites("alice", null).first()))
+        assertEquals(listOf("met:1"), favoritesDao.observeFavoriteIds("alice").first())
+        assertEquals(1, favoritesDao.count("alice"))
+        assertNull(favoritesDao.favoriteArtwork("alice", "met:2"))
+        favoritesDao.remove("bob", "met:1")
+        assertEquals(1L, favoritesDao.row("alice", "met:1")?.favoritedAt)
+    }
+
+    @Test
+    fun `pending removal stays queued but disappears from every visible query`() = runTest {
+        artworkDao.insertAll(listOf(entity("met:1", "met")))
+        favoritesDao.upsert(FavoriteEntity("alice", "met:1", 1L))
+        favoritesDao.markPendingRemove("alice", "met:1", 2L)
+
+        assertEquals(
+            FavoriteEntity("alice", "met:1", 2L, FavoriteState.PENDING_REMOVE),
+            favoritesDao.row("alice", "met:1")
+        )
+        assertEquals(emptyList<String>(), favoritesDao.observeFavoriteIds("alice").first())
+        assertEquals(emptyList<ArtworkEntity>(), favoritesDao.getFavorites("alice", null).first())
+        assertEquals(0, favoritesDao.count("alice"))
+        assertNull(favoritesDao.favoriteArtwork("alice", "met:1"))
     }
 }

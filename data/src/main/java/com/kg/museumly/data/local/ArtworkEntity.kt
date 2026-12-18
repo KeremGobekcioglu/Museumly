@@ -12,10 +12,8 @@ import androidx.room.PrimaryKey
  * Met object 436535 and Cleveland object 436535 are different artworks,
  * so an Int would collide once you add providers.
  *
- * sectionId — the section the work's department maps to. It is used only
- * for the favorites section filter, not for list order. A work's department
- * never changes, so it gets the same sectionId whichever section saved it first.
- * A work first seen in Highlights holds "featured" until a real section loads it.
+ * sectionId filters favorites and shares. Feed loading can replace "featured"
+ * with a real section. A library snapshot can set any section, including "featured".
  */
 @Entity(
     tableName = "artworks",

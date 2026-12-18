@@ -34,6 +34,10 @@ interface ArtworkDao
     @Query("UPDATE artworks SET sectionId = :sectionId WHERE sectionId = 'featured' AND id IN (:ids)")
     suspend fun claimSection(ids: List<String>, sectionId: String)
 
+    /** A library snapshot can reassign even an existing real section. */
+    @Query("UPDATE artworks SET sectionId = :sectionId WHERE id = :id")
+    suspend fun setServerSection(id: String, sectionId: String)
+
     @Query("SELECT * FROM artworks WHERE id = :id")
     suspend fun byId(id : String) : ArtworkEntity?
 

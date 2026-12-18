@@ -8,7 +8,8 @@ import com.kg.museumly.data.local.MIGRATION_9_10
 import com.kg.museumly.data.local.detail.ArtworkDetailDao
 import com.kg.museumly.data.local.favorites.FavoritesDao
 import com.kg.museumly.data.local.placement.PlacementDao
-import com.kg.museumly.data.local.shared.SharedDao
+import com.kg.museumly.data.local.shares.SharesDao
+import com.kg.museumly.data.local.sync.FavoritesAndSharesDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -62,8 +63,13 @@ object DatabaseModule {
     }
 
     @Provides
-    fun provideSharedDao(db: MuseumDatabase) : SharedDao
+    fun provideSharesDao(db: MuseumDatabase) : SharesDao
     {
-        return db.sharedDao()
+        return db.sharesDao()
+    }
+
+    @Provides
+    fun provideFavoritesAndSharesDao(db: MuseumDatabase): FavoritesAndSharesDao {
+        return db.favoritesAndSharesDao()
     }
 }

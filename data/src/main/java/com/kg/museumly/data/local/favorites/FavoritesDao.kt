@@ -1,38 +1,72 @@
 package com.kg.museumly.data.local.favorites
 
 import androidx.room.Dao
-import androidx.room.Insert
-import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Upsert
 import com.kg.museumly.data.local.ArtworkEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
-interface FavoritesDao
-{
-    @Query("SELECT artworkId FROM favorites")
-    fun observeFavoriteIds() : Flow<List<String>>
+interface FavoritesDao {
+    @Query("SELECT artworkId FROM favorites WHERE owner = :owner AND state != 'PENDING_REMOVE'")
+    fun observeFavoriteIds(owner: String): Flow<List<String>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insert(item: FavoriteEntity)
-
-    @Query("DELETE FROM favorites WHERE artworkId = :artworkId")
-    suspend fun remove(artworkId: String)
-
-    /**
-     * GET FAVORITE ARTWORKS. FILTERING.
-     */
     @Query("""
         SELECT artworks.* FROM artworks
-         INNER JOIN favorites ON favorites.artworkId = artworks.id
-         WHERE (:sectionId IS NULL OR artworks.sectionId = :sectionId)
-         ORDER BY favorites.favoritedAt DESC
+        INNER JOIN favorites ON favorites.artworkId = artworks.id
+        WHERE favorites.owner = :owner AND favorites.state != 'PENDING_REMOVE'
+          AND (:sectionId IS NULL OR artworks.sectionId = :sectionId)
+        ORDER BY favorites.favoritedAt DESC
     """)
-    fun getFavorites(sectionId: String?) : Flow<List<ArtworkEntity>>
+    fun getFavorites(owner: String, sectionId: String?): Flow<List<ArtworkEntity>>
 
-    @Query("SELECT COUNT(*) FROM favorites")
-    suspend fun count() : Int
+    @Query("SELECT COUNT(*) FROM favorites WHERE owner = :owner AND state != 'PENDING_REMOVE'")
+    suspend fun count(owner: String): Int
 
-    @Query("SELECT * FROM favorites WHERE artworkId = :id")
-    suspend fun byId(id : String) : FavoriteEntity?
+    @Query("""
+        SELECT artworks.* FROM artworks
+        INNER JOIN favorites ON favorites.artworkId = artworks.id
+        WHERE favorites.owner = :owner AND artworks.id = :id AND favorites.state != 'PENDING_REMOVE'
+    """)
+    suspend fun favoriteArtwork(owner: String, id: String): ArtworkEntity?
+
+    // Sync needs to see pending removals too.
+    @Query("SELECT * FROM favorites WHERE owner = :owner AND artworkId = :id")
+    suspend fun row(owner: String, id: String): FavoriteEntity?
+
+    @Query("SELECT * FROM favorites WHERE owner = :owner")
+    suspend fun rowsForOwner(owner: String): List<FavoriteEntity>
+
+    @Query("DELETE FROM favorites WHERE owner = :owner AND artworkId = :id AND state = 'SYNCED'")
+    suspend fun deleteSynced(owner: String, id: String)
+
+    @Upsert
+    suspend fun upsert(item: FavoriteEntity)
+    // Return the affected row count so missing favorites don't trigger sync.
+    @Query("""
+        UPDATE favorites SET state = 'PENDING_REMOVE', favoritedAt = :at
+        WHERE owner = :owner AND artworkId = :id
+    """)
+    suspend fun markPendingRemove(owner: String, id: String, at: Long) : Int
+
+    @Query("""
+        UPDATE favorites SET state = 'SYNCED'
+        WHERE owner = :owner AND artworkId = :id AND state = 'PENDING_ADD' AND favoritedAt = :at
+    """)
+    suspend fun confirmAdd(owner: String, id: String, at: Long)
+
+    @Query("""
+        DELETE FROM favorites
+        WHERE owner = :owner AND artworkId = :id AND state = 'PENDING_REMOVE' AND favoritedAt = :at
+    """)
+    suspend fun confirmRemoval(owner: String, id: String, at: Long)
+
+    @Query("DELETE FROM favorites WHERE owner = :owner AND artworkId = :id")
+    suspend fun remove(owner: String, id: String)
+
+    @Query("SELECT * FROM favorites WHERE owner = ''")
+    suspend fun guestRows(): List<FavoriteEntity>
+
+    @Query("DELETE FROM favorites WHERE owner = ''")
+    suspend fun deleteGuestRows()
 }

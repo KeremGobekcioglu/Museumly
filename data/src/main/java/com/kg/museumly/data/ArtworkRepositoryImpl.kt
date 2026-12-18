@@ -6,21 +6,27 @@ import com.kg.museumly.data.local.ArtworkDao
 import com.kg.museumly.data.local.ArtworkDetailMapper
 import com.kg.museumly.data.local.ArtworkEntity
 import com.kg.museumly.data.local.ArtworkMapper
+import com.kg.museumly.data.local.GUEST_USER_ID
 import com.kg.museumly.data.local.MuseumDatabase
+import com.kg.museumly.data.local.currentUserId
 import com.kg.museumly.data.local.detail.ArtworkDetailDao
 import com.kg.museumly.data.local.detail.ArtworkDetailEntity
 import com.kg.museumly.data.local.favorites.FavoriteEntity
 import com.kg.museumly.data.local.favorites.FavoritesDao
 import com.kg.museumly.data.local.placement.PlacementDao
 import com.kg.museumly.data.local.placement.PlacementEntity
-import com.kg.museumly.data.local.shared.SharedDao
-import com.kg.museumly.data.local.shared.SharedEntity
+import com.kg.museumly.data.local.shares.SharesDao
+import com.kg.museumly.data.local.shares.ShareEntity
+import com.kg.museumly.data.local.sync.FavoritesAndSharesDao
 import com.kg.museumly.data.remote.museum.ArtworkDto
 import com.kg.museumly.data.remote.museum.ArtworkListApi
 import com.kg.museumly.data.remote.museum.BackendArtworkMapper
 import com.kg.museumly.data.remote.museum.ListItemDto
 import com.kg.museumly.data.remote.museum.ListPageDto
+import com.kg.museumly.data.sync.FavoritesAndSharesSyncer
 import com.kg.museumly.domain.ArtworkRepository
+import com.kg.museumly.domain.AuthTokenStoreInterface
+import com.kg.museumly.domain.LibrarySyncScheduler
 import com.kg.museumly.domain.LoadOutcome
 import com.kg.museumly.domain.model.Artwork
 import com.kg.museumly.domain.model.ArtworkDetail
@@ -29,8 +35,11 @@ import com.kg.museumly.domain.model.Era
 import com.kg.museumly.domain.model.PlacedArtwork
 import com.kg.museumly.domain.model.Section
 import com.kg.museumly.domain.model.TimelineStop
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -47,6 +56,7 @@ private class ListScope(val section: Section, val era: Era?) {
     val listKey: String = if (era == null) section.id else section.id + "@" + era.id
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @Singleton
 class ArtworkRepositoryImpl @Inject constructor(
     private val database: MuseumDatabase,
@@ -56,8 +66,14 @@ class ArtworkRepositoryImpl @Inject constructor(
     private val seedSource: SeedSource,
     private val favoritesDao: FavoritesDao,
     private val placementDao: PlacementDao,
-    private val sharedDao: SharedDao
+    private val sharesDao: SharesDao,
+    private val favoritesAndSharesDao: FavoritesAndSharesDao,
+    private val syncer: FavoritesAndSharesSyncer,
+    private val syncScheduler: LibrarySyncScheduler,
+    tokenStore: AuthTokenStoreInterface
 ) : ArtworkRepository {
+    private val currentUserId = tokenStore.currentUserId()
+
     private companion object {
         const val MAX_PAGE_SIZE: Int = 50
 
@@ -105,14 +121,18 @@ class ArtworkRepositoryImpl @Inject constructor(
             Log.d("REPO", "artwork $id failed: ${e.message}")
             return null
         }
+        val work = BackendArtworkMapper.toDomain(dto)
+        if (work.id != id) return null
         val fetched: ArtworkDetail = BackendArtworkMapper.toDetail(dto)
-        // Without an artwork row there is no known section to store one under.
-        if (artwork != null) {
-            artworkDetailDao.insert(detailEntity(id, fetched))
+        val shown = database.withTransaction {
+            if (artwork == null) {
+                // A list can claim the real section later. IGNORE keeps a concurrent list insert.
+                artworkDao.insertAll(listOf(ArtworkMapper.toEntity(work, Section.FEATURED.id)))
+            }
+            artworkDetailDao.insert(ArtworkDetailMapper.toEntity(id, fetched))
+            artwork ?: checkNotNull(artworkDao.byId(id))
         }
-        val shown: Artwork =
-            if (artwork != null) ArtworkMapper.toDomain(artwork) else BackendArtworkMapper.toDomain(dto)
-        return ArtworkWithDetail(shown, fetched)
+        return ArtworkWithDetail(ArtworkMapper.toDomain(shown), fetched)
     }
 
     override suspend fun byId(id: String): Artwork? {
@@ -214,7 +234,8 @@ class ArtworkRepositoryImpl @Inject constructor(
         for (item in items) {
             val artwork: Artwork = BackendArtworkMapper.toDomain(item.artwork)
             entities.add(ArtworkMapper.toEntity(artwork, scope.section.id))
-            details.add(detailEntity(artwork.id, BackendArtworkMapper.toDetail(item.artwork)))
+            val detail = BackendArtworkMapper.toDetail(item.artwork)
+            details.add(ArtworkDetailMapper.toEntity(artwork.id, detail))
             placements.add(PlacementEntity(artwork.id, item.position, scope.listKey))
         }
         // One transaction: placements need their artworks, and the screen is told once.
@@ -229,21 +250,6 @@ class ArtworkRepositoryImpl @Inject constructor(
         return LoadOutcome.Loaded
     }
 
-    private fun detailEntity(id: String, detail: ArtworkDetail): ArtworkDetailEntity {
-        return ArtworkDetailEntity(
-            id = id,
-            medium = detail.medium,
-            dimensions = detail.dimensions,
-            creditLine = detail.creditLine,
-            culture = detail.culture,
-            period = detail.period,
-            highResImageUrl = detail.highResImageUrl,
-            artistBio = detail.artistBio,
-            description = detail.description,
-            didYouKnow = detail.didYouKnow,
-        )
-    }
-
     override suspend fun count(section: Section, era: Era?): Int {
         val scope = ListScope(section, era)
         return placementDao.count(scope.listKey)
@@ -254,62 +260,105 @@ class ArtworkRepositoryImpl @Inject constructor(
     }
 
     override fun getFavorites(section: Section?): Flow<List<Artwork>> {
-        return favoritesDao.getFavorites(section?.id).map { rows: List<ArtworkEntity> ->
-            val result : MutableList<Artwork> = ArrayList()
-            for(row in rows)
-            {
-                result.add(ArtworkMapper.toDomain(row))
-            }
-            result
-        }
+        return currentUserId.flatMapLatest { owner ->
+            favoritesDao.getFavorites(owner, section?.id)
+        }.map { rows -> rows.map(ArtworkMapper::toDomain) }
     }
 
     override fun getFavoritesIds(): Flow<Set<String>> {
-        return favoritesDao.observeFavoriteIds().map { it.toSet() }
+        return currentUserId.flatMapLatest { owner ->
+            favoritesDao.observeFavoriteIds(owner)
+        }.map { it.toSet() }
     }
 
     override suspend fun setFavorite(id: String, isFavorite: Boolean) {
-        /**
-         * if isFavorite true, insert. else, remove.
-         */
-        if(isFavorite)
-        {
-            val favoriteArtwork = FavoriteEntity(id, System.currentTimeMillis())
-            favoritesDao.insert(favoriteArtwork)
+        val owner = currentUserId.first()
+        val changed = database.withTransaction {
+            if (artworkDao.byId(id) == null) return@withTransaction false
+            when {
+                isFavorite -> {
+                    favoritesDao.upsert(FavoriteEntity(owner, id, nextChangeTime(owner)))
+                    true
+                }
+                // guest returns false because there is nothing to sync between server. guest fully local.
+                owner == GUEST_USER_ID -> {
+                    favoritesDao.remove(owner, id)
+                    false
+                }
+                // Even an unacknowledged add may have reached the server.
+                else -> favoritesDao.markPendingRemove(owner, id, nextChangeTime(owner)) > 0
+            }
+
         }
-        else
-        {
-            favoritesDao.remove(id)
+        if (changed) {
+            requestSyncAfterWrite(owner)
         }
     }
 
     override suspend fun favoritesCount(): Int {
-        return favoritesDao.count()
+        return favoritesDao.count(currentUserId.first())
+    }
+
+    override suspend fun getFavoriteById(id: String): Artwork? {
+        return favoritesDao.favoriteArtwork(currentUserId.first(), id)?.let(ArtworkMapper::toDomain)
     }
 
     override fun getShared(section: Section?): Flow<List<Artwork>> {
-        return sharedDao.getShared(section?.id).map { rows: List<ArtworkEntity> ->
-            rows.map(ArtworkMapper::toDomain)
-        }
+        return currentUserId.flatMapLatest { owner ->
+            sharesDao.getShares(owner, section?.id)
+        }.map { rows -> rows.map(ArtworkMapper::toDomain) }
     }
 
     override fun getSharedIds(): Flow<Set<String>> {
-        return sharedDao.observeSharedIds().map { it.toSet() }
+        return currentUserId.flatMapLatest { owner ->
+            sharesDao.observeShareIds(owner)
+        }.map { it.toSet() }
     }
 
     override suspend fun markShared(id: String) {
-        sharedDao.insert(SharedEntity(id, System.currentTimeMillis()))
+        val owner = currentUserId.first()
+
+        val changed = database.withTransaction {
+            if (artworkDao.byId(id) == null) {
+                return@withTransaction false
+            }
+
+            sharesDao.upsert(
+                ShareEntity(owner, id, nextChangeTime(owner))
+            )
+
+            true
+        }
+
+        if (changed) {
+            requestSyncAfterWrite(owner)
+        }
+    }
+
+    private suspend fun requestSyncAfterWrite(owner: String) {
+        if(owner == GUEST_USER_ID)
+        {
+            val userId = currentUserId.first()
+            if(userId == GUEST_USER_ID)
+            {
+                return
+            }
+            // Sign-in may have transferred guest rows before this tap committed.
+            syncer.transferGuestRows(userId)
+
+            if (currentUserId.first() != userId) return
+        }
+        syncScheduler.requestAfterChange()
+    }
+
+    // Called inside the write transaction so simultaneous taps cannot reuse a timestamp.
+    private suspend fun nextChangeTime(owner: String): Long {
+        val latest = favoritesAndSharesDao.latestPendingTime(owner) ?: 0L
+        return maxOf(System.currentTimeMillis(), latest + 1)
     }
 
     override suspend fun rememberAspectRatio(id: String, ratio: Float) {
         artworkDao.setAspectRatio(id, ratio)
-    }
-
-
-    override suspend fun getFavoriteById(id: String): Artwork? {
-        val favorite = favoritesDao.byId(id) ?: return null
-        val entity = artworkDao.byId(id) ?: return null
-        return ArtworkMapper.toDomain(entity)
     }
 
     /**

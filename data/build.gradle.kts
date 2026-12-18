@@ -38,6 +38,11 @@ dependencies {
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
 
+    // Hilt workers
+    implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.hilt.work)
+    ksp(libs.androidx.hilt.compiler)
+
     // Networking
     implementation(libs.retrofit.core)
     implementation(libs.retrofit.kotlin.serialization)
@@ -65,4 +70,5 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.mockk)
     testImplementation(libs.androidx.junit)
+    testImplementation(libs.androidx.work.testing)
 }
