@@ -20,13 +20,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import java.util.Base64
-
+import com.kg.museumly.data.testutil.RecordingLibrarySyncScheduler
+import org.junit.Assert.assertEquals
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 /**
  * Protects isSignedIn (a stored token only counts while its exp is in the future)
  * and what login reports when /me fails. exp = 1 and the year 2100 avoid a clock.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [29])
 class AuthRepositoryImplTest {
 
+    private val scheduler = RecordingLibrarySyncScheduler()
     private class FakeTokenStore(stored: String?) : AuthTokenStoreInterface {
         val state: MutableStateFlow<String?> = MutableStateFlow(stored)
         override val token: Flow<String?> = state
@@ -50,7 +57,7 @@ class AuthRepositoryImplTest {
     }
 
     private fun repoWith(stored: String?): AuthRepositoryImpl {
-        return AuthRepositoryImpl(mockk<MuseumlyApi>(), FakeTokenStore(stored), mockk<ProfileRepository>())
+        return AuthRepositoryImpl(mockk<MuseumlyApi>(), FakeTokenStore(stored), mockk<ProfileRepository>(), scheduler)
     }
 
     private fun loginRepo(store: FakeTokenStore, me: ApiResult<UserProfile>): AuthRepositoryImpl {
@@ -61,25 +68,38 @@ class AuthRepositoryImplTest {
             coEvery { clear() } just Runs
             coEvery { refresh() } returns me
         }
-        return AuthRepositoryImpl(api, store, profiles)
+        return AuthRepositoryImpl(api, store, profiles, scheduler)
     }
 
     @Test
-    fun login_rejectedMe_returnsFalseAndLeavesNoToken() = runTest {
-        val store: FakeTokenStore = FakeTokenStore(null)
+    fun login_rejectedMe_clearsTokenAndDoesNotRequestSync() = runTest {
+        val store = FakeTokenStore(null)
 
-        val signedIn: Boolean = loginRepo(store, ApiResult.Rejected("HTTP 401")).loginWithGoogle("id")
+        val repository = loginRepo(
+            store,
+            ApiResult.Rejected("HTTP 401")
+        )
+
+        val signedIn = repository.loginWithGoogle("id")
 
         assertFalse(signedIn)
         assertNull(store.state.value)
+        assertEquals(0, scheduler.nowRequests)
+        assertEquals(0, scheduler.afterChangeRequests)
     }
 
     @Test
     fun login_failedMe_stillSucceeds() = runTest {
         val store: FakeTokenStore = FakeTokenStore(null)
         val failed: ApiResult<UserProfile> = ApiResult.Failed(IOException("offline"))
+        val repository = loginRepo(store,failed)
 
-        assertTrue(loginRepo(store, failed).loginWithGoogle("id"))
+        val signedIn = repository.loginWithGoogle("id")
+
+        assertTrue(signedIn)
+        assertTrue(repository.isSignedIn.first())
+        assertEquals(1, scheduler.nowRequests)
+        assertEquals(0, scheduler.afterChangeRequests)
     }
 
     @Test
@@ -90,5 +110,46 @@ class AuthRepositoryImplTest {
     @Test
     fun futureToken_isSignedIn() = runTest {
         assertTrue(repoWith(tokenWithExp(4102444800L)).isSignedIn.first())
+    }
+    @Test
+    fun login_success_requestsSyncOnce() = runTest {
+        val store = FakeTokenStore(null)
+        val profile = mockk<UserProfile>()
+
+        val repository = loginRepo(
+            store,
+            ApiResult.Success(profile)
+        )
+
+        val signedIn = repository.loginWithGoogle("id")
+
+        assertTrue(signedIn)
+        assertEquals(1, scheduler.nowRequests)
+        assertEquals(0, scheduler.afterChangeRequests)
+    }
+
+    @Test
+    fun login_networkFailure_doesNotRequestSync() = runTest {
+        val store = FakeTokenStore(null)
+
+        val api = mockk<MuseumlyApi>()
+
+        coEvery {
+            api.loginWithGoogle(any())
+        } throws IOException("offline")
+
+        val repository = AuthRepositoryImpl(
+            api,
+            store,
+            mockk<ProfileRepository>(),
+            scheduler
+        )
+
+        val signedIn = repository.loginWithGoogle("id")
+
+        assertFalse(signedIn)
+        assertNull(store.state.value)
+        assertEquals(0, scheduler.nowRequests)
+        assertEquals(0, scheduler.afterChangeRequests)
     }
 }

@@ -8,6 +8,7 @@ import com.kg.museumly.data.remote.museumly.MuseumlyApi
 import com.kg.museumly.domain.ApiResult
 import com.kg.museumly.domain.AuthRepository
 import com.kg.museumly.domain.AuthTokenStoreInterface
+import com.kg.museumly.domain.LibrarySyncScheduler
 import com.kg.museumly.domain.ProfileRepository
 import com.kg.museumly.domain.model.UserProfile
 import kotlinx.coroutines.flow.Flow
@@ -24,6 +25,7 @@ class AuthRepositoryImpl @Inject constructor(
     private val museumlyApi: MuseumlyApi,
     private val authTokenStore: AuthTokenStoreInterface,
     private val profileRepository: ProfileRepository,
+    private val syncScheduler: LibrarySyncScheduler
 ) : AuthRepository
 {
     /**
@@ -60,6 +62,7 @@ class AuthRepositoryImpl @Inject constructor(
             signOut()
             return false
         }
+        syncScheduler.requestNow()
         return true
     }
 
