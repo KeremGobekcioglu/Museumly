@@ -72,4 +72,10 @@ dependencies {
 
     // AdMob
     //implementation(libs.play.services.ads)
+
+    //Tests
+    // Unit tests
+    testImplementation(libs.junit)
+    testImplementation(libs.mockk)
+    testImplementation(libs.kotlinx.coroutines.test)
 }
