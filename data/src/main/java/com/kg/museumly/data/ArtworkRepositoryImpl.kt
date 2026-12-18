@@ -26,6 +26,7 @@ import com.kg.museumly.data.remote.museum.ListPageDto
 import com.kg.museumly.data.sync.FavoritesAndSharesSyncer
 import com.kg.museumly.domain.ArtworkRepository
 import com.kg.museumly.domain.AuthTokenStoreInterface
+import com.kg.museumly.domain.LibrarySyncScheduler
 import com.kg.museumly.domain.LoadOutcome
 import com.kg.museumly.domain.model.Artwork
 import com.kg.museumly.domain.model.ArtworkDetail
@@ -68,6 +69,7 @@ class ArtworkRepositoryImpl @Inject constructor(
     private val sharesDao: SharesDao,
     private val favoritesAndSharesDao: FavoritesAndSharesDao,
     private val syncer: FavoritesAndSharesSyncer,
+    private val syncScheduler: LibrarySyncScheduler,
     tokenStore: AuthTokenStoreInterface
 ) : ArtworkRepository {
     private val currentUserId = tokenStore.currentUserId()
@@ -271,16 +273,26 @@ class ArtworkRepositoryImpl @Inject constructor(
 
     override suspend fun setFavorite(id: String, isFavorite: Boolean) {
         val owner = currentUserId.first()
-        database.withTransaction {
-            if (artworkDao.byId(id) == null) return@withTransaction
+        val changed = database.withTransaction {
+            if (artworkDao.byId(id) == null) return@withTransaction false
             when {
-                isFavorite -> favoritesDao.upsert(FavoriteEntity(owner, id, nextChangeTime(owner)))
-                owner == GUEST_USER_ID -> favoritesDao.remove(owner, id)
+                isFavorite -> {
+                    favoritesDao.upsert(FavoriteEntity(owner, id, nextChangeTime(owner)))
+                    true
+                }
+                // guest returns false because there is nothing to sync between server. guest fully local.
+                owner == GUEST_USER_ID -> {
+                    favoritesDao.remove(owner, id)
+                    false
+                }
                 // Even an unacknowledged add may have reached the server.
-                else -> favoritesDao.markPendingRemove(owner, id, nextChangeTime(owner))
+                else -> favoritesDao.markPendingRemove(owner, id, nextChangeTime(owner)) > 0
             }
+
         }
-        transferIfSignedInDuringWrite(owner)
+        if (changed) {
+            requestSyncAfterWrite(owner)
+        }
     }
 
     override suspend fun favoritesCount(): Int {
@@ -305,18 +317,38 @@ class ArtworkRepositoryImpl @Inject constructor(
 
     override suspend fun markShared(id: String) {
         val owner = currentUserId.first()
-        database.withTransaction {
-            if (artworkDao.byId(id) == null) return@withTransaction
-            sharesDao.upsert(ShareEntity(owner, id, nextChangeTime(owner)))
+
+        val changed = database.withTransaction {
+            if (artworkDao.byId(id) == null) {
+                return@withTransaction false
+            }
+
+            sharesDao.upsert(
+                ShareEntity(owner, id, nextChangeTime(owner))
+            )
+
+            true
         }
-        transferIfSignedInDuringWrite(owner)
+
+        if (changed) {
+            requestSyncAfterWrite(owner)
+        }
     }
 
-    private suspend fun transferIfSignedInDuringWrite(owner: String) {
-        if (owner != GUEST_USER_ID) return
-        // Sign-in may have transferred the previous guest rows before this tap committed.
-        val userId = currentUserId.first()
-        if (userId != GUEST_USER_ID) syncer.transferGuestRows(userId)
+    private suspend fun requestSyncAfterWrite(owner: String) {
+        if(owner == GUEST_USER_ID)
+        {
+            val userId = currentUserId.first()
+            if(userId == GUEST_USER_ID)
+            {
+                return
+            }
+            // Sign-in may have transferred guest rows before this tap committed.
+            syncer.transferGuestRows(userId)
+
+            if (currentUserId.first() != userId) return
+        }
+        syncScheduler.requestAfterChange()
     }
 
     // Called inside the write transaction so simultaneous taps cannot reuse a timestamp.

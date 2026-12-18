@@ -42,12 +42,12 @@ interface FavoritesDao {
 
     @Upsert
     suspend fun upsert(item: FavoriteEntity)
-
+    // Return the affected row count so missing favorites don't trigger sync.
     @Query("""
         UPDATE favorites SET state = 'PENDING_REMOVE', favoritedAt = :at
         WHERE owner = :owner AND artworkId = :id
     """)
-    suspend fun markPendingRemove(owner: String, id: String, at: Long)
+    suspend fun markPendingRemove(owner: String, id: String, at: Long) : Int
 
     @Query("""
         UPDATE favorites SET state = 'SYNCED'

@@ -14,5 +14,8 @@ class RecordingLibrarySyncScheduler : LibrarySyncScheduler {
 
     override fun requestAfterChange() {
         afterChangeRequests++
+        onAfterChange()
     }
+
+    var onAfterChange: () -> Unit = {}
 }

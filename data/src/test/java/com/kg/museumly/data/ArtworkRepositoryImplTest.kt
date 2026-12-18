@@ -40,7 +40,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.time.Duration.Companion.milliseconds
-
+import com.kg.museumly.data.testutil.RecordingLibrarySyncScheduler
+import android.database.sqlite.SQLiteException
 /**
  * Protects paging by server position: gaps, both directions, the ends, the
  * resume after a wipe, and the section a work is filed under. Real in-memory
@@ -54,7 +55,7 @@ class ArtworkRepositoryImplTest {
     private val api = FakeArtworkListApi()
     private val tokens = FakeTokenStore()
     private lateinit var syncer: FavoritesAndSharesSyncer
-
+    private val scheduler = RecordingLibrarySyncScheduler()
     @Before
     fun setUp() {
         database = Room.inMemoryDatabaseBuilder(
@@ -84,9 +85,20 @@ class ArtworkRepositoryImplTest {
             favoritesAndSharesDao = database.favoritesAndSharesDao(),
             syncer = syncer,
             tokenStore = tokenStore,
+            syncScheduler = scheduler
         )
     }
+    private fun checkWhenScheduled(
+        check: suspend () -> Unit
+    ) {
+        scheduler.onAfterChange = {
+            assertFalse(database.inTransaction())
 
+            runBlocking {
+                check()
+            }
+        }
+    }
     private suspend fun ArtworkRepositoryImpl.positions(section: Section): List<Int> {
         return feed(section).first().map { it.position }
     }
@@ -346,18 +358,62 @@ class ArtworkRepositoryImplTest {
     }
 
     @Test
-    fun `guest favorite committed after sign-in hand-over reaches the account`() = runBlocking {
-        tapAcrossSignIn { setFavorite("met:1", true) }
-        assertNull(database.favoritesDao().row("", "met:1"))
-        assertEquals(FavoriteState.PENDING_ADD, database.favoritesDao().row("alice", "met:1")?.state)
-    }
+    fun `guest favorite committed after sign-in hand-over reaches the account`() =
+        runBlocking {
+            checkWhenScheduled {
+                assertNull(
+                    database.favoritesDao().row("", "met:1")
+                )
+
+                assertEquals(
+                    FavoriteState.PENDING_ADD,
+                    database.favoritesDao().row("alice", "met:1")?.state
+                )
+            }
+
+            tapAcrossSignIn {
+                setFavorite("met:1", true)
+            }
+
+            assertNull(database.favoritesDao().row("", "met:1"))
+
+            assertEquals(
+                FavoriteState.PENDING_ADD,
+                database.favoritesDao().row("alice", "met:1")?.state
+            )
+
+            assertEquals(1, scheduler.afterChangeRequests)
+            assertEquals(0, scheduler.nowRequests)
+        }
 
     @Test
-    fun `guest share committed after sign-in hand-over reaches the account`() = runBlocking {
-        tapAcrossSignIn { markShared("met:1") }
-        assertNull(database.sharesDao().row("", "met:1"))
-        assertEquals(ShareState.PENDING_ADD, database.sharesDao().row("alice", "met:1")?.state)
-    }
+    fun `guest share committed after sign-in hand-over reaches the account`() =
+        runBlocking {
+            checkWhenScheduled {
+                assertNull(
+                    database.sharesDao().row("", "met:1")
+                )
+
+                assertEquals(
+                    ShareState.PENDING_ADD,
+                    database.sharesDao().row("alice", "met:1")?.state
+                )
+            }
+
+            tapAcrossSignIn {
+                markShared("met:1")
+            }
+
+            assertNull(database.sharesDao().row("", "met:1"))
+
+            assertEquals(
+                ShareState.PENDING_ADD,
+                database.sharesDao().row("alice", "met:1")?.state
+            )
+
+            assertEquals(1, scheduler.afterChangeRequests)
+            assertEquals(0, scheduler.nowRequests)
+        }
 
     private suspend fun tapAcrossSignIn(tap: suspend ArtworkRepositoryImpl.() -> Unit) {
         repository().artworkWithDetail("met:1")
@@ -492,4 +548,133 @@ class ArtworkRepositoryImplTest {
         assertTrue(api.requests.any { it == "asia/1700s after=0 before=null size=3" })
         assertEquals(1, api.requests.count { it.startsWith("asia/2000s") })
     }
+
+    @Test
+    fun `signed-in favorite and removal request sync after commit`() =
+        runBlocking {
+            val repository = repository()
+            val id = "met:1"
+
+            repository.artworkWithDetail(id)
+            tokens.signIn("alice")
+
+            checkWhenScheduled {
+                assertEquals(
+                    FavoriteState.PENDING_ADD,
+                    database.favoritesDao().row("alice", id)?.state
+                )
+            }
+
+            repository.setFavorite(id, true)
+
+            assertEquals(1, scheduler.afterChangeRequests)
+
+            checkWhenScheduled {
+                assertEquals(
+                    FavoriteState.PENDING_REMOVE,
+                    database.favoritesDao().row("alice", id)?.state
+                )
+            }
+
+            repository.setFavorite(id, false)
+
+            assertEquals(2, scheduler.afterChangeRequests)
+            assertEquals(0, scheduler.nowRequests)
+        }
+
+    @Test
+    fun `signed-in share and re-share request sync after commit`() =
+        runBlocking {
+            val repository = repository()
+            val id = "met:1"
+
+            repository.artworkWithDetail(id)
+            tokens.signIn("alice")
+
+            var previousTime = 0L
+
+            checkWhenScheduled {
+                val row = checkNotNull(
+                    database.sharesDao().row("alice", id)
+                )
+
+                assertEquals(ShareState.PENDING_ADD, row.state)
+                assertTrue(row.sharedAt > previousTime)
+
+                previousTime = row.sharedAt
+            }
+
+            repository.markShared(id)
+            assertEquals(1, scheduler.afterChangeRequests)
+
+            repository.markShared(id)
+            assertEquals(2, scheduler.afterChangeRequests)
+
+            assertEquals(0, scheduler.nowRequests)
+        }
+
+    @Test
+    fun `guest edits never request synchronization`() = runBlocking {
+        val repository = repository()
+        val id = "met:1"
+
+        repository.artworkWithDetail(id)
+
+        repository.setFavorite(id, true)
+        repository.markShared(id)
+        repository.setFavorite(id, false)
+
+        assertNull(database.favoritesDao().row("", id))
+        assertNotNull(database.sharesDao().row("", id))
+
+        assertEquals(0, scheduler.afterChangeRequests)
+        assertEquals(0, scheduler.nowRequests)
+    }
+
+    @Test
+    fun `missing artwork and no-op removal do not request sync`() =
+        runBlocking {
+            val repository = repository()
+
+            tokens.signIn("alice")
+
+            repository.setFavorite("met:missing", true)
+            repository.markShared("met:missing")
+
+            repository.artworkWithDetail("met:1")
+            repository.setFavorite("met:1", false)
+
+            assertEquals(0, scheduler.afterChangeRequests)
+            assertEquals(0, scheduler.nowRequests)
+        }
+    @Test
+    fun `failed favorite transaction does not request sync`() =
+        runBlocking {
+            val repository = repository()
+            val id = "met:1"
+
+            repository.artworkWithDetail(id)
+            tokens.signIn("alice")
+
+            database.openHelper.writableDatabase.execSQL("""
+            CREATE TRIGGER fail_favorite
+            AFTER INSERT ON favorites
+            BEGIN
+                SELECT RAISE(ABORT, 'favorite write failed');
+            END
+        """.trimIndent())
+
+            var failed = false
+
+            try {
+                repository.setFavorite(id, true)
+            } catch (_: SQLiteException) {
+                failed = true
+            }
+
+            assertTrue(failed)
+            assertNull(database.favoritesDao().row("alice", id))
+            assertEquals(0, scheduler.afterChangeRequests)
+            assertEquals(0, scheduler.nowRequests)
+        }
 }
