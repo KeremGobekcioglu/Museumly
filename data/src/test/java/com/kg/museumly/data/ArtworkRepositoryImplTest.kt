@@ -15,6 +15,8 @@ import com.kg.museumly.data.testutil.FakeArtworkListApi
 import com.kg.museumly.data.testutil.FakeLibraryApi
 import com.kg.museumly.data.testutil.FakeTokenStore
 import com.kg.museumly.data.testutil.sampleDto
+import com.kg.museumly.data.remote.museum.ArtworkDto
+import com.kg.museumly.data.remote.museum.ListItemDto
 import com.kg.museumly.domain.AuthTokenStoreInterface
 import com.kg.museumly.domain.LoadOutcome
 import com.kg.museumly.domain.model.Era
@@ -527,6 +529,20 @@ class ArtworkRepositoryImplTest {
         val repository = repository()
         repository.loadMore(Section.ASIA)
         repository.rememberAspectRatio("met:w1", 1.5f)
+
+        repository.loadMore(Section.EUROPEAN)
+
+        assertEquals(1.5f, database.artworkDao().byId("met:w1")?.aspectRatio)
+    }
+
+    @Test
+    fun `a cached work without a ratio takes the size the server sends later`() = runTest {
+        api.put("asia", listOf(1), prefix = "w")
+        val sized: ArtworkDto = sampleDto(sourceId = "w1").copy(imageWidth = 300, imageHeight = 200)
+        api.lists["european"] = listOf(ListItemDto(1, sized))
+        val repository = repository()
+        repository.loadMore(Section.ASIA)
+        assertEquals(null, database.artworkDao().byId("met:w1")?.aspectRatio)
 
         repository.loadMore(Section.EUROPEAN)
 

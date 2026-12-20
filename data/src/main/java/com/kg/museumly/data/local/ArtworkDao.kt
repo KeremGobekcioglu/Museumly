@@ -44,8 +44,8 @@ interface ArtworkDao
     /**
      * ignore, not replace. Replace deletes the old row first, and the cascade
      * on placements would then delete this work from every list it is in.
-     * Ignore also keeps an aspectRatio measured earlier, which a fresh copy
-     * from the API (still null) would otherwise overwrite.
+     * Ignore also keeps an aspectRatio already stored; a missing one is filled
+     * afterwards with setAspectRatio (ArtworkRepositoryImpl.store).
      */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(items: List<ArtworkEntity>)

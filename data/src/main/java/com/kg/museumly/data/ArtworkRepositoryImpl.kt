@@ -241,6 +241,13 @@ class ArtworkRepositoryImpl @Inject constructor(
         // One transaction: placements need their artworks, and the screen is told once.
         database.withTransaction {
             artworkDao.insertAll(entities)
+            // IGNORE keeps rows already cached; give them the server's ratio if they had none.
+            for (entity in entities) {
+                val ratio: Float? = entity.aspectRatio
+                if (ratio != null) {
+                    artworkDao.setAspectRatio(entity.id, ratio)
+                }
+            }
             if (scope.section != Section.FEATURED) {
                 artworkDao.claimSection(entities.map { it.id }, scope.section.id)
             }
