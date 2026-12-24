@@ -1,6 +1,7 @@
 package com.kg.museumly.data.remote.museumly
 
 import com.kg.museumly.domain.AuthTokenStoreInterface
+import com.kg.museumly.domain.model.AuthSession
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.OkHttpClient
@@ -21,8 +22,8 @@ private class FakeAuthTokenStore(initial: String?) : AuthTokenStoreInterface
 {
     val state: MutableStateFlow<String?> = MutableStateFlow(initial)
     override val token: Flow<String?> = state
-    override suspend fun save(token: String) {
-        state.value = token
+    override suspend fun save(session: AuthSession) {
+        state.value = session.accessToken
     }
 
     override suspend fun clear() {

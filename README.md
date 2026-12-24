@@ -199,7 +199,8 @@ you to have anticipated every combination; a sealed `when` is checked by the com
 ### Auth
 
 - Google ID token via Credential Manager (`requestGoogleIdToken`) → `POST auth/google` on
-  our backend → access token (JWT), stored in its own DataStore file (`AuthTokenStore`).
+  our backend → access token (JWT) + refresh token, stored encrypted in `auth_session.json`
+  (`AuthTokenStore`, key in Android Keystore).
 - `AuthRepository.isSignedIn` is derived from the stored token **and its `exp` claim**
   (`JwtExpiry.kt`, read without verifying — the server does that). A stored but expired
   token counts as signed out. Nobody sets a "signed in" boolean by hand.
@@ -344,7 +345,8 @@ database**:
 |---|---|---|
 | `feed_position` | excluded | excluded |
 | `era_position` | excluded | **not excluded** |
-| `auth_preferences` | excluded | excluded |
+| `auth_preferences` (old, deleted on update) | excluded | excluded |
+| `auth_session.json` + its `auth_session_keyset` SharedPreferences | excluded | excluded |
 | `sign_in_prompt` | excluded | excluded |
 
 Two gaps to close: `era_position` is missing from the API 31+ file, and the Room database

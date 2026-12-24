@@ -5,6 +5,7 @@ import com.kg.museumly.data.remote.museumly.MuseumlyApi
 import com.kg.museumly.domain.ApiResult
 import com.kg.museumly.domain.AuthTokenStoreInterface
 import com.kg.museumly.domain.ProfileRepository
+import com.kg.museumly.domain.model.AuthSession
 import com.kg.museumly.domain.model.UserProfile
 import io.mockk.Runs
 import io.mockk.coEvery
@@ -14,6 +15,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -25,6 +30,8 @@ import org.junit.Assert.assertEquals
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
 /**
  * Protects isSignedIn (a stored token only counts while its exp is in the future)
  * and what login reports when /me fails. exp = 1 and the year 2100 avoid a clock.
@@ -37,8 +44,8 @@ class AuthRepositoryImplTest {
     private class FakeTokenStore(stored: String?) : AuthTokenStoreInterface {
         val state: MutableStateFlow<String?> = MutableStateFlow(stored)
         override val token: Flow<String?> = state
-        override suspend fun save(token: String) {
-            state.value = token
+        override suspend fun save(session: AuthSession) {
+            state.value = session.accessToken
         }
         override suspend fun clear() {
             state.value = null
@@ -53,7 +60,16 @@ class AuthRepositoryImplTest {
     }
 
     private fun tokenWithExp(exp: Long): String {
-        return b64("""{"alg":"none"}""") + "." + b64("""{"exp":$exp}""") + ".sig"
+        return b64("""{"alg":"none"}""") + "." + b64("""{"sub":"user-1","exp":$exp}""") + ".sig"
+    }
+
+    private fun loginResponse(): LoginResponse {
+        return LoginResponse(
+            accessToken = tokenWithExp(4102444800L),
+            refreshToken = "refresh-1",
+            refreshExpiresAt = "2100-01-01T00:00:00.123456789Z",
+            googleSub = "google-1",
+        )
     }
 
     private fun repoWith(stored: String?): AuthRepositoryImpl {
@@ -62,7 +78,7 @@ class AuthRepositoryImplTest {
 
     private fun loginRepo(store: FakeTokenStore, me: ApiResult<UserProfile>): AuthRepositoryImpl {
         val api: MuseumlyApi = mockk {
-            coEvery { loginWithGoogle(any()) } returns LoginResponse(tokenWithExp(4102444800L))
+            coEvery { loginWithGoogle(any()) } returns loginResponse()
         }
         val profiles: ProfileRepository = mockk {
             coEvery { clear() } just Runs
@@ -100,6 +116,37 @@ class AuthRepositoryImplTest {
         assertTrue(repository.isSignedIn.first())
         assertEquals(1, scheduler.nowRequests)
         assertEquals(0, scheduler.afterChangeRequests)
+    }
+
+    @Test
+    fun login_unreadableResponse_returnsFalseAndSavesNothing() = runTest {
+        val good: LoginResponse = loginResponse()
+        val bodies: List<String> = listOf(
+            """{"accessToken":"${good.accessToken}"}""",
+            Json.encodeToString(good.copy(accessToken = "not-a-jwt")),
+            Json.encodeToString(good.copy(refreshToken = "")),
+            Json.encodeToString(good.copy(refreshExpiresAt = "tomorrow")),
+        )
+        val server = MockWebServer()
+        server.start()
+        try {
+            // The real converter, so this breaks if a missing field ever becomes optional.
+            val api: MuseumlyApi = Retrofit.Builder()
+                .baseUrl(server.url("/"))
+                .addConverterFactory(Json.asConverterFactory("application/json".toMediaType()))
+                .build()
+                .create(MuseumlyApi::class.java)
+            for (body: String in bodies) {
+                server.enqueue(MockResponse().setBody(body))
+                val store = FakeTokenStore(null)
+                val repository = AuthRepositoryImpl(api, store, mockk<ProfileRepository>(), scheduler)
+
+                assertFalse(body, repository.loginWithGoogle("id"))
+                assertNull(body, store.state.value)
+            }
+        } finally {
+            server.shutdown()
+        }
     }
 
     @Test

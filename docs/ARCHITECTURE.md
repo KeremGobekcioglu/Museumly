@@ -34,7 +34,7 @@ The feed saves the furthest position reached and reopens 2 works before it. Each
 sequenceDiagram
   AuthViewModel->>AuthRepositoryImpl: loginWithGoogle(idToken)
   AuthRepositoryImpl->>Backend: POST /auth/google
-  AuthRepositoryImpl->>ProfileRepositoryImpl: clear(), then save token
+  AuthRepositoryImpl->>ProfileRepositoryImpl: clear(), then save session
   AuthRepositoryImpl->>ProfileRepositoryImpl: refresh()
   ProfileRepositoryImpl->>Backend: GET /me (AuthInterceptor adds Bearer)
   ProfileRepositoryImpl->>ProfileStore: save(profile)
@@ -58,6 +58,21 @@ flowchart LR
   Store --> SignedIn[isSignedIn: isJwtUsable] --> UI[Profile ticket, sign-in sheet]
 ```
 
+### Login session storage
+
+```mermaid
+flowchart LR
+  Login[AuthRepositoryImpl] -->|AuthSession| Store[AuthTokenStore] --> DS[DataStore]
+  DS --> Json[AuthSessionSerializer] --> Enc[AeadSerializer] --> File[(auth_session.json)]
+  Aead[AuthSessionAead] --> Enc
+  Keyset[(auth_session_keyset prefs)] --> Aead
+  Master[Keystore master key] -->|unlocks| Keyset
+```
+
+The session is written as a whole; null means signed out. An unreadable file or lost key starts signed out.
+If Keystore still fails after one reset, the key lives in memory only and the session ends with the process.
+Step-by-step guide: [AUTH_SESSION_STORAGE.md](AUTH_SESSION_STORAGE.md).
+
 ### Share history
 
 ```mermaid
@@ -77,6 +92,8 @@ Same shape as favorites: one Room row per artwork, re-sharing bumps `sharedAt` s
 
 | date | decision | why | alternatives |
 |---|---|---|---|
+| 2026-12-25 | Login session in one typed DataStore file, encrypted with `datastore-tink` | The refresh token is long-lived; the official library handles the encryption | Preferences file (plain text); security-crypto (deprecated); own Cipher code |
+| 2026-12-25 | Broken Keystore: in-memory key instead of Tink's plain-text keyset | No unlocked key on disk; those few phones sign in again after a restart | Accept Tink's plain-text fallback |
 | 2026-12-14 | All lists come from the backend, paged by server position; Cleveland client, rotation and cursors removed | One source, one order, resumable anywhere | Keep provider rotation |
 | 2026-12-14 | Real Migration 9→10 and a one-time DataStore cleanup | Old positions are wrong, favorites and shared must survive | Destructive version bump |
 | 2026-12-14 | The saved feed position only moves forward | Reopening 2 back and saving what is on screen drifts backwards each session | Always overwrite |

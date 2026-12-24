@@ -57,6 +57,9 @@ dependencies {
 
     // DataStore
     implementation(libs.androidx.datastore.preferences)
+    // Encrypts the login session file
+    implementation(libs.androidx.datastore.tink)
+    implementation(libs.tink.android)
 
     // Coil without Compose, for CoilArtworkPrefetcher
     implementation(libs.coil)
