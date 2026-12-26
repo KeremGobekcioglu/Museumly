@@ -87,7 +87,8 @@ When Keystore is unavailable, Tink can silently save its keyset in plain text. T
 - The token refresh is tested only against a local fake server, not on a device or with the real backend.
 - If the answer to a refresh is lost on the way, the phone keeps a used refresh token. The next refresh is refused
   and the user signs in again. Accepted: there is no grace window.
-- Sign-out only clears the phone. The server session stays valid until it expires.
+- Sign-out clears the phone, then tries once to end the server session. If that call fails, the server session
+  stays valid until it expires.
 
 ## Check yourself
 
