@@ -2,7 +2,6 @@ package com.kg.museumly.data.remote.museumly
 
 import com.kg.museumly.data.di.NetworkModule
 import com.kg.museumly.data.testutil.FakeTokenStore
-import com.kg.museumly.data.testutil.sessionFor
 import com.kg.museumly.data.testutil.sampleDto
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -33,8 +32,12 @@ class LibraryApiTest {
             val target = server.url(request.url.encodedPath)
             chain.proceed(request.newBuilder().url(target).build())
         }.build()
-        val client = NetworkModule.provideMuseumlyOkHttpClient(localClient, AuthInterceptor(tokens))
-        api = NetworkModule.provideLibraryApi(client, NetworkModule.provideJson())
+        val json: Json = NetworkModule.provideJson()
+        val refresher = SessionRefresher(tokens, NetworkModule.provideRefreshApi(localClient, json), json)
+        val client = NetworkModule.provideMuseumlyOkHttpClient(
+            localClient, AuthInterceptor(tokens), SessionAuthenticator(refresher, tokens, json)
+        )
+        api = NetworkModule.provideLibraryApi(client, json)
     }
 
     @After
@@ -138,22 +141,12 @@ class LibraryApiTest {
     }
 
     @Test
-    fun pullStopsLocallyAfterSignOutOrExpiry() {
-        for (stored in listOf(null, sessionFor("alice", accessExpiresAtSeconds = 1L))) {
-            tokens.session.value = stored
-            server.enqueue(MockResponse().setResponseCode(401))
-            assertThrows(AccountChangedException::class.java) {
-                runBlocking { api.getLibrary(alice, null) }
-            }
+    fun pullStopsLocallyAfterSignOut() {
+        tokens.session.value = null
+        server.enqueue(MockResponse().setResponseCode(401))
+        assertThrows(AccountChangedException::class.java) {
+            runBlocking { api.getLibrary(alice, null) }
         }
         assertEquals(0, server.requestCount)
-    }
-
-    @Test
-    fun libraryUnauthorizedResponseClearsTokenAndExposes401() = runBlocking {
-        server.enqueue(MockResponse().setResponseCode(401))
-        val response = api.getLibrary(alice, null)
-        assertEquals(401, response.code())
-        assertNull(tokens.accessToken)
     }
 }

@@ -93,7 +93,7 @@ A pending row is a queue entry. Repeated edits overwrite the latest intent for t
 1. The repository uses `flatMapLatest` to switch visible rows when the active owner changes. Signing out leaves account rows on disk for the next sign-in.
 2. `observeSignIns()` watches owner changes even offline. `prepareOwner()` rechecks the expected account under Room's write lock. Guest additions win over prior account state, including a pending removal. The larger timestamp is kept for ordering in case the device clock moved backward.
 3. The transfer upserts both lists as pending additions and deletes guest rows in the same transaction. Sync startup runs the same preparation. If a guest tap commits after the original hand-over, `requestSyncAfterWrite()` transfers again, checks the user and schedules a follow-up.
-4. [AuthInterceptor](../data/src/main/java/com/kg/museumly/data/remote/museumly/AuthInterceptor.kt) compares the local `ExpectedOwner` tag with the token used for each library request. A mismatch stops dispatch. If Alice switches to Bob during a GET, the response still applies to Alice. A 401 clears only the token that was sent.
+4. [AuthInterceptor](../data/src/main/java/com/kg/museumly/data/remote/museumly/AuthInterceptor.kt) compares the local `ExpectedOwner` tag with the token used for each library request. A mismatch stops dispatch. If Alice switches to Bob during a GET, the response still applies to Alice. It does not look at expiry: an expired token is sent, and after a 401 `SessionAuthenticator` refreshes the session and resends the request once.
 
 **Timing detail.** Saving the token can start local guest transfer before profile refresh finishes. The login path waits for the rejection check before scheduling network work. A rejected profile signs the user out. A temporary refresh failure keeps the token and requests sync.
 
@@ -275,7 +275,7 @@ The same transaction saves the version. If writing the version fails, the row ch
 | Outcome | Worker behavior | What happens to local intent |
 |---|---|---|
 | Successful merge or 304 | `success()` | The run finishes. Concurrent edits can still be pending. |
-| Guest, HTTP 401 or owner mismatch before dispatch | `success()` | Stop this run. A later valid session can process remaining rows. |
+| Guest, HTTP 401 that a refresh could not fix, or owner mismatch before dispatch | `success()` | Stop this run. A later valid session can process remaining rows. |
 | I/O error, HTTP 5xx or more pending rows after ten batches | `retry()` | Exponential backoff starting at 30 seconds, then approximately 60 and 120 seconds. |
 | Other unexpected HTTP status, including 400 or 429, invalid snapshot or caught SQLite error during reconciliation | `failure()` | This job ends. A later independent request can run. |
 | Cancellation | Propagates through the coroutine | Release the mutex. Room retains committed changes. |

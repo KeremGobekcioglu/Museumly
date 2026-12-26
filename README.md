@@ -206,8 +206,10 @@ you to have anticipated every combination; a sealed `when` is checked by the com
   locally. Nobody sets a "signed in" boolean by hand.
 - `AuthInterceptor` is on a separate `@MuseumlyHttpClient` and attaches
   `Authorization: Bearer …` to backend requests only. Met and Cleveland calls never carry
-  it. `/auth/*` paths are skipped. A 401 clears the token, but only if the stored token is
-  still the one that was sent (so a fresh login isn't wiped by a late 401).
+  it. `/auth/*` paths are skipped. It never ends the session.
+- After a 401 `UNAUTHORIZED`, `SessionAuthenticator` gets a new access token from
+  `SessionRefresher` (`POST auth/refresh`, one at a time) and the request is sent once more.
+  The session ends only when the backend refuses the refresh token or the account is gone.
 - The sign-in sheet is shown once, at the first favorite (`SignInPromptSource`); "Not now"
   is remembered.
 - Backend base URL is `BuildConfig.API_BASE_URL`, from the `API_BASE_URL` env var / CI
@@ -426,7 +428,7 @@ Dependency discipline: everything in `gradle/libs.versions.toml`, never inline i
 
 ## Road to v1
 
-Auth is done as of 2026-11-01: JWT expiry check and the backend-only interceptor are
+Auth is done as of 2026-11-01: the login flow and the backend-only interceptor are
 working and tested. Remaining, in order:
 
 1. **Onboarding + profile screen.** Profile is the blocker for two deferred auth pieces:

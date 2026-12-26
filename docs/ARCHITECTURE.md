@@ -53,10 +53,17 @@ flowchart LR
   Store[(AuthTokenStore)] --> Interceptor[AuthInterceptor]
   Interceptor -->|/auth/, /artwork-lists/, /artworks/| Plain[send without token]
   Interceptor -->|any stored token| Bearer[send Bearer]
-  Bearer -->|401| Clear[clearIf]
+  Bearer -->|401 UNAUTHORIZED| Auth[SessionAuthenticator] --> Refresher[SessionRefresher: one at a time]
+  Refresher -->|POST /auth/refresh| New[replaceIf, resend once]
+  New --> Store
+  Refresher -->|INVALID_REFRESH_TOKEN| Clear[clearIf]
+  Bearer -->|401 USER_NOT_FOUND| Clear
   Clear --> Store
   Store -->|session until refreshExpiresAt| Owner[currentUserId] --> SignedIn[isSignedIn: not guest] --> UI[Profile ticket, sign-in sheet]
 ```
+
+`AuthInterceptor` only adds the token and checks the owner. Only the authenticator and the refresher end a session.
+A network error, 429 or 5xx during a refresh keeps the session and reaches the caller as an `IOException`.
 
 ### Login session storage
 
@@ -92,6 +99,9 @@ Same shape as favorites: one Room row per artwork, re-sharing bumps `sharedAt` s
 
 | date | decision | why | alternatives |
 |---|---|---|---|
+| 2026-12-27 | An expired access token is refreshed after a 401, in an OkHttp `Authenticator` (replaces the 2026-11-30 `exp` rule) | The server decides, not the phone's clock; callers notice nothing | Refresh early from `exp` (depends on the clock) |
+| 2026-12-27 | One refresh at a time; waiting requests share its result, failures too | A reused refresh token ends the session | Lock only (each waiting request repeats a failed refresh) |
+| 2026-12-27 | `RefreshApi` has its own client: no bearer, no authenticator, no silent resend | A refused refresh can't trigger another one | Shared Museumly client (dependency cycle) |
 | 2026-12-26 | Local ownership and `isSignedIn` follow the session (`refreshExpiresAt`), not the access token's `exp` | A 1-hour token must not turn an offline user into a guest | Keep the `exp` check (favorites saved as guest rows) |
 | 2026-12-25 | Login session in one typed DataStore file, encrypted with `datastore-tink` | The refresh token is long-lived; the official library handles the encryption | Preferences file (plain text); security-crypto (deprecated); own Cipher code |
 | 2026-12-25 | Broken Keystore: in-memory key instead of Tink's plain-text keyset | No unlocked key on disk; those few phones sign in again after a restart | Accept Tink's plain-text fallback |
@@ -101,7 +111,7 @@ Same shape as favorites: one Room row per artwork, re-sharing bumps `sharedAt` s
 | 2026-12-14 | One load lock per list | The lock covers the network call, so one lock made the feed wait for era fills | One lock for all lists |
 | 2026-12-14 | No stored end-of-list flag | It would hide appended works | `list_ends` table |
 | 2026-12-14 | Highlights is a feed row only; `sectionId = featured` until a real section loads the work | Membership depends on scroll depth | Filter in Favorites/Shared |
-| 2026-11-30 | The expiry rule is `isJwtUsable` in `JwtExpiry.kt`, used only by `isSignedIn` (since 2026-12-26: only by `AuthInterceptor`) | One tested place for the `exp` check | Private function in `AuthRepositoryImpl` |
+| 2026-11-30 | The expiry rule is `isJwtUsable` in `JwtExpiry.kt`, used only by `isSignedIn` (removed 2026-12-27) | One tested place for the `exp` check | Private function in `AuthRepositoryImpl` |
 | 2026-11-30 | `clearIf(token)` compares and removes in one DataStore edit | A concurrent login can't be wiped | Read, compare, then `clear()` (race) |
 | 2026-11-30 | Interceptor skips `/met/` like `/auth/` | The feed must never sign the user out | Send everywhere |
 | 2026-11-30 | Token always sent; server is the authority, client `exp` check is display only | A wrong clock must not delete a good token | Drop expired tokens in the interceptor; OkHttp `Authenticator` |

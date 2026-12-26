@@ -58,4 +58,12 @@ class FakeTokenStore : AuthTokenStoreInterface {
             return@update current
         }
     }
+
+    override suspend fun replaceIf(expectedRefreshToken: String, newSession: AuthSession): Boolean {
+        if (session.value?.refreshToken != expectedRefreshToken) {
+            return false
+        }
+        session.value = newSession
+        return true
+    }
 }

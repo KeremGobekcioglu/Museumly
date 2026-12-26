@@ -35,6 +35,13 @@ flowchart TD
 
 Sign-out saves `null` through the same path: the file stays, with nothing in it.
 
+## How the session is renewed
+
+When the server answers 401 `UNAUTHORIZED`, `SessionAuthenticator` asks `SessionRefresher` for a new access token
+and OkHttp sends the request once more. `AuthTokenStore.replaceIf` saves the new session only if the old refresh
+token is still stored, so a sign-out during the refresh is never undone. The flow is in
+[ARCHITECTURE.md](ARCHITECTURE.md#token-and-401).
+
 ## How the key is obtained
 
 `AuthSessionAead.buildAead()` runs once per process, on the first lock or unlock:
@@ -73,13 +80,14 @@ When Keystore is unavailable, Tink can silently save its keyset in plain text. T
 - Never log tokens or serialization exception messages, which can quote the JSON.
 - This protects stored files. It does not stop someone who controls a rooted phone while the app runs.
 
-## Still open (2026-12-25)
+## Still open (2026-12-27)
 
 - Not tested on a real device: Keystore, a real login, and the reset after a lost master key.
   Quick check: sign in, force-stop, reopen, still signed in. "using an in-memory key" in Logcat (`AuthSessionAead`) means Keystore failed.
-- The refresh token is stored but not used. When the access token expires, the user stays signed in and keeps
-  owning their local data until `refreshExpiresAt`, but the server refuses the token: library sync waits, and a
-  401 (for example from `/me`) still clears the whole session.
+- The token refresh is tested only against a local fake server, not on a device or with the real backend.
+- If the answer to a refresh is lost on the way, the phone keeps a used refresh token. The next refresh is refused
+  and the user signs in again. Accepted: there is no grace window.
+- Sign-out only clears the phone. The server session stays valid until it expires.
 
 ## Check yourself
 

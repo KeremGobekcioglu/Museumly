@@ -26,7 +26,7 @@ data class LoginResponse(
 /** Null when a field is unusable: a session without an owner or deadline must never be saved. */
 fun LoginResponse.toAuthSession(): AuthSession? {
     val userId: String? = readJwtSubject(accessToken)
-    // Without exp AuthInterceptor would never send library requests.
+    // Our backend always sets both. A token without them is not a real login answer.
     if (userId == null || readJwtExpiry(accessToken) == null) {
         return null
     }

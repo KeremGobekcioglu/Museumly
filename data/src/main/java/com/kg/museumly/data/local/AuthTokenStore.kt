@@ -36,4 +36,20 @@ class AuthTokenStore @Inject constructor(
             return@updateData current
         }
     }
+
+    /** Saves the refreshed session, unless the user signed out or switched account during the refresh. */
+    override suspend fun replaceIf(expectedRefreshToken: String, newSession: AuthSession): Boolean {
+        val stored: AuthSession? = sessionStore.updateData {
+            // current = what is saved right now. Whatever this block returns gets saved.
+            current: AuthSession? ->
+                if(current?.refreshToken == expectedRefreshToken)
+                {
+                    return@updateData newSession
+                }
+            // The session changed meanwhile: save the same value again, so nothing changes.
+            return@updateData current
+        }
+        // stored = what is saved now. True only if it is the new session.
+        return stored?.refreshToken == newSession.refreshToken
+    }
 }

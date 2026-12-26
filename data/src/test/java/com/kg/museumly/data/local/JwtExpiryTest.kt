@@ -1,7 +1,6 @@
 package com.kg.museumly.data.local
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.util.Base64
@@ -58,11 +57,6 @@ class JwtExpiryTest {
     @Test
     fun payloadWithoutExp_returnsNull() {
         assertNull(readJwtExpiry(tokenWithPayload("""{"sub":"user"}""")))
-    }
-
-    @Test
-    fun nowEqualToExp_isNotUsable() {
-        assertFalse(isJwtUsable(tokenWithPayload("""{"exp":1000}"""), 1000L))
     }
 
     @Test

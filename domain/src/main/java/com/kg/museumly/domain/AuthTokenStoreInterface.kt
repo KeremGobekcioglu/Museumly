@@ -12,4 +12,7 @@ interface AuthTokenStoreInterface
     suspend fun clear()
     // Atomic, so a token saved by a concurrent login is never removed.
     suspend fun clearIf(expected: String)
+
+    // Atomic. False when the session changed meanwhile, e.g. the user signed out during a refresh.
+    suspend fun replaceIf(expectedRefreshToken: String, newSession: AuthSession): Boolean
 }

@@ -8,7 +8,6 @@ import kotlinx.coroutines.flow.map
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
-import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
@@ -41,6 +40,10 @@ private class FakeAuthTokenStore(initial: String?) : AuthTokenStoreInterface
     override suspend fun clearIf(expected: String) {
         state.compareAndSet(expected, null)
     }
+
+    override suspend fun replaceIf(expectedRefreshToken: String, newSession: AuthSession): Boolean {
+        error("not used here")
+    }
 }
 
 private fun tokenWithExp(exp: Long): String {
@@ -50,9 +53,8 @@ private fun tokenWithExp(exp: Long): String {
     return "$header.$payload.sig"
 }
 
-// Year 2100 and 2101: two realistic, different tokens.
+// Year 2100: a realistic, usable token.
 private val VALID_TOKEN: String = tokenWithExp(4102444800L)
-private val NEWER_TOKEN: String = tokenWithExp(4133980800L)
 
 class AuthInterceptorTest
 {
@@ -140,28 +142,12 @@ class AuthInterceptorTest
     }
 
     @Test
-    fun unauthorizedOnProtectedPathClearsTheToken() {
+    fun unauthorizedOnProtectedPathKeepsTheToken() {
         val store: FakeAuthTokenStore = FakeAuthTokenStore(VALID_TOKEN)
         server.enqueue(MockResponse().setResponseCode(401))
 
         call(store, "/me")
 
-        assertNull(store.state.value)
-    }
-
-    @Test
-    fun unauthorizedForAnOldTokenKeepsTheNewOne() {
-        val store: FakeAuthTokenStore = FakeAuthTokenStore(VALID_TOKEN)
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse {
-                // The user signs in again while this request is still in flight.
-                store.state.value = NEWER_TOKEN
-                return MockResponse().setResponseCode(401)
-            }
-        }
-
-        call(store, "/me")
-
-        assertEquals(NEWER_TOKEN, store.state.value)
+        assertEquals(VALID_TOKEN, store.state.value)
     }
 }

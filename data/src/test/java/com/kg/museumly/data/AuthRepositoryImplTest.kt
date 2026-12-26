@@ -67,6 +67,9 @@ class AuthRepositoryImplTest {
                 return@update current
             }
         }
+        override suspend fun replaceIf(expectedRefreshToken: String, newSession: AuthSession): Boolean {
+            error("not used here")
+        }
     }
 
     private fun b64(text: String): String {
