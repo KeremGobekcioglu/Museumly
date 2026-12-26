@@ -5,6 +5,8 @@ import com.kg.museumly.data.remote.museum.ArtworkListApi
 import com.kg.museumly.data.remote.museumly.AuthInterceptor
 import com.kg.museumly.data.remote.museumly.LibraryApi
 import com.kg.museumly.data.remote.museumly.MuseumlyApi
+import com.kg.museumly.data.remote.museumly.RefreshApi
+import com.kg.museumly.data.remote.museumly.SessionAuthenticator
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -54,11 +56,13 @@ object NetworkModule
     @MuseumlyHttpClient
     fun provideMuseumlyOkHttpClient(
         okHttpClient: OkHttpClient,
-        authInterceptor: AuthInterceptor
+        authInterceptor: AuthInterceptor,
+        sessionAuthenticator: SessionAuthenticator
     ) : OkHttpClient
     {
         return okHttpClient.newBuilder()
             .addInterceptor(authInterceptor)
+            .authenticator(sessionAuthenticator)
             .build()
     }
 
@@ -103,4 +107,15 @@ object NetworkModule
     ): ArtworkListApi =
         buildRetrofit(BuildConfig.API_BASE_URL, okHttpClient, json)
             .create(ArtworkListApi::class.java)
+
+    // Plain client: no bearer and no authenticator, so a refused refresh can't trigger another one.
+    @Provides
+    @Singleton
+    fun provideRefreshApi(okHttpClient: OkHttpClient, json: Json): RefreshApi {
+        // No silent resend: the backend would see the same refresh token twice.
+        val client: OkHttpClient = okHttpClient.newBuilder()
+            .retryOnConnectionFailure(false)
+            .build()
+        return buildRetrofit(BuildConfig.API_BASE_URL, client, json).create(RefreshApi::class.java)
+    }
 }

@@ -1,6 +1,5 @@
 package com.kg.museumly.data.remote.museumly
 
-import com.kg.museumly.data.local.isJwtUsable
 import com.kg.museumly.data.local.readJwtSubject
 import com.kg.museumly.domain.AuthTokenStoreInterface
 import kotlinx.coroutines.flow.first
@@ -33,11 +32,8 @@ class AuthInterceptor @Inject constructor(
         // Check the very token used for the Bearer header. The active account
         // may have changed since Room supplied the batch or snapshot version.
         val owner = original.tag(ExpectedOwner::class.java)
-        if (owner != null) {
-            if (token == null || !isJwtUsable(token, System.currentTimeMillis() / 1000)) {
-                throw AccountChangedException()
-            }
-            if (readJwtSubject(token) != owner.userId) throw AccountChangedException()
+        if (owner != null && (token == null || readJwtSubject(token) != owner.userId)) {
+            throw AccountChangedException()
         }
         if(token == null)
         {
@@ -47,14 +43,7 @@ class AuthInterceptor @Inject constructor(
         val authorized: Request = original.newBuilder()
             .header("Authorization" , "Bearer $token")
             .build()
-        val response: Response = chain.proceed(authorized)
-        if(response.code == 401)
-        {
-            runBlocking {
-                authTokenStore.clearIf(token)
-            }
-        }
-        return response
+        return chain.proceed(authorized)
     }
 
 }

@@ -1,7 +1,6 @@
 package com.kg.museumly.data.remote.museumly
 
 import com.kg.museumly.data.di.NetworkModule
-import com.kg.museumly.data.local.tokenWithPayload
 import com.kg.museumly.data.testutil.FakeTokenStore
 import com.kg.museumly.data.testutil.sampleDto
 import kotlinx.coroutines.runBlocking
@@ -33,8 +32,12 @@ class LibraryApiTest {
             val target = server.url(request.url.encodedPath)
             chain.proceed(request.newBuilder().url(target).build())
         }.build()
-        val client = NetworkModule.provideMuseumlyOkHttpClient(localClient, AuthInterceptor(tokens))
-        api = NetworkModule.provideLibraryApi(client, NetworkModule.provideJson())
+        val json: Json = NetworkModule.provideJson()
+        val refresher = SessionRefresher(tokens, NetworkModule.provideRefreshApi(localClient, json), json)
+        val client = NetworkModule.provideMuseumlyOkHttpClient(
+            localClient, AuthInterceptor(tokens), SessionAuthenticator(refresher, tokens, json)
+        )
+        api = NetworkModule.provideLibraryApi(client, json)
     }
 
     @After
@@ -58,7 +61,7 @@ class LibraryApiTest {
         val request = server.takeRequest()
         assertEquals("GET", request.method)
         assertEquals("/me/library", request.path)
-        assertEquals("Bearer " + tokens.token.value, request.getHeader("Authorization"))
+        assertEquals("Bearer " + tokens.accessToken, request.getHeader("Authorization"))
         assertNull(request.getHeader("If-None-Match"))
         assertEquals("\"8\"", response.headers()["ETag"])
         val snapshot = requireNotNull(response.body())
@@ -93,7 +96,7 @@ class LibraryApiTest {
         val request = server.takeRequest()
         assertEquals("POST", request.method)
         assertEquals("/me/library/changes", request.path)
-        assertEquals("Bearer " + tokens.token.value, request.getHeader("Authorization"))
+        assertEquals("Bearer " + tokens.accessToken, request.getHeader("Authorization"))
         val expected = Json.parseToJsonElement("""
             {"changes":[
               {"kind":"favorite","op":"add","source":"met","sourceId":"123"},
@@ -128,32 +131,22 @@ class LibraryApiTest {
     @Test
     fun previousAccountBatchNeverLeavesThePhone() {
         runBlocking { tokens.signIn("bob") }
-        val bobToken = tokens.token.value
+        val bobToken = tokens.accessToken
         server.enqueue(MockResponse().setResponseCode(401))
         assertThrows(AccountChangedException::class.java) {
             runBlocking { api.postChanges(alice, LibraryChangesRequest(listOf(add))) }
         }
         assertEquals(0, server.requestCount)
-        assertEquals(bobToken, tokens.token.value)
+        assertEquals(bobToken, tokens.accessToken)
     }
 
     @Test
-    fun pullStopsLocallyAfterSignOutOrExpiry() {
-        for (token in listOf(null, tokenWithPayload("""{"sub":"alice","exp":1}"""))) {
-            tokens.token.value = token
-            server.enqueue(MockResponse().setResponseCode(401))
-            assertThrows(AccountChangedException::class.java) {
-                runBlocking { api.getLibrary(alice, null) }
-            }
+    fun pullStopsLocallyAfterSignOut() {
+        tokens.session.value = null
+        server.enqueue(MockResponse().setResponseCode(401))
+        assertThrows(AccountChangedException::class.java) {
+            runBlocking { api.getLibrary(alice, null) }
         }
         assertEquals(0, server.requestCount)
-    }
-
-    @Test
-    fun libraryUnauthorizedResponseClearsTokenAndExposes401() = runBlocking {
-        server.enqueue(MockResponse().setResponseCode(401))
-        val response = api.getLibrary(alice, null)
-        assertEquals(401, response.code())
-        assertNull(tokens.token.value)
     }
 }

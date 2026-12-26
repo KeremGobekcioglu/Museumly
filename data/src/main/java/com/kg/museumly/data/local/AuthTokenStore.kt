@@ -1,52 +1,55 @@
 package com.kg.museumly.data.local
 
-import android.content.Context
 import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.MutablePreferences
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import com.kg.museumly.domain.AuthTokenStoreInterface
-import dagger.hilt.android.qualifiers.ApplicationContext
+import com.kg.museumly.domain.model.AuthSession
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.authStore : DataStore<Preferences> by preferencesDataStore(name= "auth_preferences")
-
+/** Null in the store means signed out. */
 @Singleton
 class AuthTokenStore @Inject constructor(
-    @ApplicationContext private val context: Context
+    private val sessionStore: DataStore<AuthSession?>
 ) : AuthTokenStoreInterface {
 
-    private val accessToken = stringPreferencesKey("access_token")
-    override val token: Flow<String?> = context.authStore.data.map {
-        preferences -> preferences[accessToken]
+    override val session: Flow<AuthSession?> = sessionStore.data
+
+    override val token: Flow<String?> = session.map { current: AuthSession? ->
+        return@map current?.accessToken
     }
 
-    override suspend fun save(token: String) {
-        context.authStore.edit {
-            prefs : MutablePreferences ->
-                prefs[accessToken] = token
-        }
+    override suspend fun save(session: AuthSession) {
+        sessionStore.updateData { session }
     }
 
     override suspend fun clear() {
-        context.authStore.edit {
-            prefs: MutablePreferences ->
-                prefs.remove(accessToken)
-        }
+        sessionStore.updateData { null }
     }
 
     override suspend fun clearIf(expected: String) {
-        context.authStore.edit {
-            prefs: MutablePreferences ->
-                if (prefs[accessToken] == expected) {
-                    prefs.remove(accessToken)
-                }
+        sessionStore.updateData { current: AuthSession? ->
+            if (current?.accessToken == expected) {
+                return@updateData null
+            }
+            return@updateData current
         }
     }
 
+    /** Saves the refreshed session, unless the user signed out or switched account during the refresh. */
+    override suspend fun replaceIf(expectedRefreshToken: String, newSession: AuthSession): Boolean {
+        val stored: AuthSession? = sessionStore.updateData {
+            // current = what is saved right now. Whatever this block returns gets saved.
+            current: AuthSession? ->
+                if(current?.refreshToken == expectedRefreshToken)
+                {
+                    return@updateData newSession
+                }
+            // The session changed meanwhile: save the same value again, so nothing changes.
+            return@updateData current
+        }
+        // stored = what is saved now. True only if it is the new session.
+        return stored?.refreshToken == newSession.refreshToken
+    }
 }

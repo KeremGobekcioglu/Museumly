@@ -4,6 +4,7 @@ import com.kg.museumly.data.remote.museumly.MeResponse
 import com.kg.museumly.data.remote.museumly.MuseumlyApi
 import com.kg.museumly.data.remote.museumly.toMeResponse
 import com.kg.museumly.data.remote.museumly.toUserProfile
+import com.kg.museumly.data.testutil.FakeTokenStore
 import com.kg.museumly.domain.ApiResult
 import com.kg.museumly.domain.ProfileStoreInterface
 import com.kg.museumly.domain.model.UserProfile
@@ -49,6 +50,8 @@ class ProfileRepositoryImplTest {
         createdAt = "2026-11-29T20:11:19.841887Z",
     )
 
+    private val tokens: FakeTokenStore = FakeTokenStore().apply { signIn(me.id) }
+
     private fun httpError(code: Int): HttpException =
         HttpException(Response.error<Any>(code, "".toResponseBody()))
 
@@ -71,7 +74,7 @@ class ProfileRepositoryImplTest {
         val api: MuseumlyApi = mockk { coEvery { getMe() } returns me }
         val store = FakeProfileStore(null)
 
-        val result = ProfileRepositoryImpl(api, store).refresh()
+        val result = ProfileRepositoryImpl(api, store, tokens).refresh()
 
         assertTrue(result is ApiResult.Success)
         assertEquals(3322, store.state.value?.memberNumber)
@@ -83,7 +86,7 @@ class ProfileRepositoryImplTest {
         val api: MuseumlyApi = mockk { coEvery { getMe() } throws httpError(401) }
         val store = FakeProfileStore(cached)
 
-        val result = ProfileRepositoryImpl(api, store).refresh()
+        val result = ProfileRepositoryImpl(api, store, tokens).refresh()
 
         assertTrue(result is ApiResult.Rejected)
         assertEquals(cached, store.state.value)
@@ -92,18 +95,34 @@ class ProfileRepositoryImplTest {
     @Test
     fun refresh_500_isFailed() = runTest {
         val api: MuseumlyApi = mockk { coEvery { getMe() } throws httpError(500) }
-        assertTrue(ProfileRepositoryImpl(api, FakeProfileStore(null)).refresh() is ApiResult.Failed)
+        assertTrue(ProfileRepositoryImpl(api, FakeProfileStore(null), tokens).refresh() is ApiResult.Failed)
     }
 
     @Test
     fun refresh_429_isFailed() = runTest {
         val api: MuseumlyApi = mockk { coEvery { getMe() } throws httpError(429) }
-        assertTrue(ProfileRepositoryImpl(api, FakeProfileStore(null)).refresh() is ApiResult.Failed)
+        assertTrue(ProfileRepositoryImpl(api, FakeProfileStore(null), tokens).refresh() is ApiResult.Failed)
     }
 
     @Test
     fun refresh_offline_isFailed() = runTest {
         val api: MuseumlyApi = mockk { coEvery { getMe() } throws IOException("offline") }
-        assertTrue(ProfileRepositoryImpl(api, FakeProfileStore(null)).refresh() is ApiResult.Failed)
+        assertTrue(ProfileRepositoryImpl(api, FakeProfileStore(null), tokens).refresh() is ApiResult.Failed)
+    }
+
+    @Test
+    fun refresh_answerForThePreviousAccount_isNotSaved() = runTest {
+        val api: MuseumlyApi = mockk {
+            coEvery { getMe() } answers {
+                tokens.signIn("bob") // the account changes while /me is loading
+                me
+            }
+        }
+        val store = FakeProfileStore(null)
+
+        val result = ProfileRepositoryImpl(api, store, tokens).refresh()
+
+        assertTrue(result is ApiResult.Failed)
+        assertNull(store.state.value)
     }
 }
