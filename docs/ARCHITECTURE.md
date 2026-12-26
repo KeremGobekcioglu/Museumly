@@ -55,7 +55,7 @@ flowchart LR
   Interceptor -->|any stored token| Bearer[send Bearer]
   Bearer -->|401| Clear[clearIf]
   Clear --> Store
-  Store --> SignedIn[isSignedIn: isJwtUsable] --> UI[Profile ticket, sign-in sheet]
+  Store -->|session until refreshExpiresAt| Owner[currentUserId] --> SignedIn[isSignedIn: not guest] --> UI[Profile ticket, sign-in sheet]
 ```
 
 ### Login session storage
@@ -92,6 +92,7 @@ Same shape as favorites: one Room row per artwork, re-sharing bumps `sharedAt` s
 
 | date | decision | why | alternatives |
 |---|---|---|---|
+| 2026-12-26 | Local ownership and `isSignedIn` follow the session (`refreshExpiresAt`), not the access token's `exp` | A 1-hour token must not turn an offline user into a guest | Keep the `exp` check (favorites saved as guest rows) |
 | 2026-12-25 | Login session in one typed DataStore file, encrypted with `datastore-tink` | The refresh token is long-lived; the official library handles the encryption | Preferences file (plain text); security-crypto (deprecated); own Cipher code |
 | 2026-12-25 | Broken Keystore: in-memory key instead of Tink's plain-text keyset | No unlocked key on disk; those few phones sign in again after a restart | Accept Tink's plain-text fallback |
 | 2026-12-14 | All lists come from the backend, paged by server position; Cleveland client, rotation and cursors removed | One source, one order, resumable anywhere | Keep provider rotation |
@@ -100,7 +101,7 @@ Same shape as favorites: one Room row per artwork, re-sharing bumps `sharedAt` s
 | 2026-12-14 | One load lock per list | The lock covers the network call, so one lock made the feed wait for era fills | One lock for all lists |
 | 2026-12-14 | No stored end-of-list flag | It would hide appended works | `list_ends` table |
 | 2026-12-14 | Highlights is a feed row only; `sectionId = featured` until a real section loads the work | Membership depends on scroll depth | Filter in Favorites/Shared |
-| 2026-11-30 | The expiry rule is `isJwtUsable` in `JwtExpiry.kt`, used only by `isSignedIn` | One tested place for the `exp` check | Private function in `AuthRepositoryImpl` |
+| 2026-11-30 | The expiry rule is `isJwtUsable` in `JwtExpiry.kt`, used only by `isSignedIn` (since 2026-12-26: only by `AuthInterceptor`) | One tested place for the `exp` check | Private function in `AuthRepositoryImpl` |
 | 2026-11-30 | `clearIf(token)` compares and removes in one DataStore edit | A concurrent login can't be wiped | Read, compare, then `clear()` (race) |
 | 2026-11-30 | Interceptor skips `/met/` like `/auth/` | The feed must never sign the user out | Send everywhere |
 | 2026-11-30 | Token always sent; server is the authority, client `exp` check is display only | A wrong clock must not delete a good token | Drop expired tokens in the interceptor; OkHttp `Authenticator` |

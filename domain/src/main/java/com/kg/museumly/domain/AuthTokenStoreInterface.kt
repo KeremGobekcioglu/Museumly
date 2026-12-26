@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.Flow
 
 interface AuthTokenStoreInterface
 {
+    // Null means signed out. Decides who owns local data.
+    val session: Flow<AuthSession?>
     val token: Flow<String?>
     suspend fun save(session: AuthSession)
     suspend fun clear()

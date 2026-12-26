@@ -1,8 +1,8 @@
 package com.kg.museumly.data.remote.museumly
 
 import com.kg.museumly.data.di.NetworkModule
-import com.kg.museumly.data.local.tokenWithPayload
 import com.kg.museumly.data.testutil.FakeTokenStore
+import com.kg.museumly.data.testutil.sessionFor
 import com.kg.museumly.data.testutil.sampleDto
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -58,7 +58,7 @@ class LibraryApiTest {
         val request = server.takeRequest()
         assertEquals("GET", request.method)
         assertEquals("/me/library", request.path)
-        assertEquals("Bearer " + tokens.token.value, request.getHeader("Authorization"))
+        assertEquals("Bearer " + tokens.accessToken, request.getHeader("Authorization"))
         assertNull(request.getHeader("If-None-Match"))
         assertEquals("\"8\"", response.headers()["ETag"])
         val snapshot = requireNotNull(response.body())
@@ -93,7 +93,7 @@ class LibraryApiTest {
         val request = server.takeRequest()
         assertEquals("POST", request.method)
         assertEquals("/me/library/changes", request.path)
-        assertEquals("Bearer " + tokens.token.value, request.getHeader("Authorization"))
+        assertEquals("Bearer " + tokens.accessToken, request.getHeader("Authorization"))
         val expected = Json.parseToJsonElement("""
             {"changes":[
               {"kind":"favorite","op":"add","source":"met","sourceId":"123"},
@@ -128,19 +128,19 @@ class LibraryApiTest {
     @Test
     fun previousAccountBatchNeverLeavesThePhone() {
         runBlocking { tokens.signIn("bob") }
-        val bobToken = tokens.token.value
+        val bobToken = tokens.accessToken
         server.enqueue(MockResponse().setResponseCode(401))
         assertThrows(AccountChangedException::class.java) {
             runBlocking { api.postChanges(alice, LibraryChangesRequest(listOf(add))) }
         }
         assertEquals(0, server.requestCount)
-        assertEquals(bobToken, tokens.token.value)
+        assertEquals(bobToken, tokens.accessToken)
     }
 
     @Test
     fun pullStopsLocallyAfterSignOutOrExpiry() {
-        for (token in listOf(null, tokenWithPayload("""{"sub":"alice","exp":1}"""))) {
-            tokens.token.value = token
+        for (stored in listOf(null, sessionFor("alice", accessExpiresAtSeconds = 1L))) {
+            tokens.session.value = stored
             server.enqueue(MockResponse().setResponseCode(401))
             assertThrows(AccountChangedException::class.java) {
                 runBlocking { api.getLibrary(alice, null) }
@@ -154,6 +154,6 @@ class LibraryApiTest {
         server.enqueue(MockResponse().setResponseCode(401))
         val response = api.getLibrary(alice, null)
         assertEquals(401, response.code())
-        assertNull(tokens.token.value)
+        assertNull(tokens.accessToken)
     }
 }

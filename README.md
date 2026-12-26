@@ -201,9 +201,9 @@ you to have anticipated every combination; a sealed `when` is checked by the com
 - Google ID token via Credential Manager (`requestGoogleIdToken`) → `POST auth/google` on
   our backend → access token (JWT) + refresh token, stored encrypted in `auth_session.json`
   (`AuthTokenStore`, key in Android Keystore).
-- `AuthRepository.isSignedIn` is derived from the stored token **and its `exp` claim**
-  (`JwtExpiry.kt`, read without verifying — the server does that). A stored but expired
-  token counts as signed out. Nobody sets a "signed in" boolean by hand.
+- `AuthRepository.isSignedIn` is derived from `currentUserId()`: true while a stored session
+  has not reached `refreshExpiresAt`. An expired access token does not sign the user out
+  locally. Nobody sets a "signed in" boolean by hand.
 - `AuthInterceptor` is on a separate `@MuseumlyHttpClient` and attaches
   `Authorization: Bearer …` to backend requests only. Met and Cleveland calls never carry
   it. `/auth/*` paths are skipped. A 401 clears the token, but only if the stored token is

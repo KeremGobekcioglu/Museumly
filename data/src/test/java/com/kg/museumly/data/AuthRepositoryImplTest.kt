@@ -1,5 +1,6 @@
 package com.kg.museumly.data
 
+import app.cash.turbine.test
 import com.kg.museumly.data.remote.museumly.LoginResponse
 import com.kg.museumly.data.remote.museumly.MuseumlyApi
 import com.kg.museumly.domain.ApiResult
@@ -11,9 +12,12 @@ import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.just
 import io.mockk.mockk
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -24,8 +28,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.time.Instant
 import java.util.Base64
 import com.kg.museumly.data.testutil.RecordingLibrarySyncScheduler
+import com.kg.museumly.data.testutil.sessionFor
 import org.junit.Assert.assertEquals
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -33,25 +39,33 @@ import org.robolectric.annotation.Config
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 /**
- * Protects isSignedIn (a stored token only counts while its exp is in the future)
- * and what login reports when /me fails. exp = 1 and the year 2100 avoid a clock.
+ * Protects isSignedIn (follows the session's deadline, not the access token's exp)
+ * and what login reports when /me fails.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
 class AuthRepositoryImplTest {
 
     private val scheduler = RecordingLibrarySyncScheduler()
-    private class FakeTokenStore(stored: String?) : AuthTokenStoreInterface {
-        val state: MutableStateFlow<String?> = MutableStateFlow(stored)
-        override val token: Flow<String?> = state
+    private class FakeTokenStore(stored: AuthSession?) : AuthTokenStoreInterface {
+        val state: MutableStateFlow<AuthSession?> = MutableStateFlow(stored)
+        override val session: Flow<AuthSession?> = state
+        override val token: Flow<String?> = state.map { current: AuthSession? ->
+            return@map current?.accessToken
+        }
         override suspend fun save(session: AuthSession) {
-            state.value = session.accessToken
+            state.value = session
         }
         override suspend fun clear() {
             state.value = null
         }
         override suspend fun clearIf(expected: String) {
-            state.compareAndSet(expected, null)
+            state.update { current: AuthSession? ->
+                if (current?.accessToken == expected) {
+                    return@update null
+                }
+                return@update current
+            }
         }
     }
 
@@ -72,7 +86,7 @@ class AuthRepositoryImplTest {
         )
     }
 
-    private fun repoWith(stored: String?): AuthRepositoryImpl {
+    private fun repoWith(stored: AuthSession?): AuthRepositoryImpl {
         return AuthRepositoryImpl(mockk<MuseumlyApi>(), FakeTokenStore(stored), mockk<ProfileRepository>(), scheduler)
     }
 
@@ -150,14 +164,33 @@ class AuthRepositoryImplTest {
     }
 
     @Test
-    fun expiredToken_isNotSignedIn() = runTest {
-        assertFalse(repoWith(tokenWithExp(1L)).isSignedIn.first())
+    fun noSession_isNotSignedIn() = runTest {
+        assertFalse(repoWith(null).isSignedIn.first())
     }
 
     @Test
-    fun futureToken_isSignedIn() = runTest {
-        assertTrue(repoWith(tokenWithExp(4102444800L)).isSignedIn.first())
+    fun expiredAccessTokenWithLiveSession_isSignedIn() = runTest {
+        assertTrue(repoWith(sessionFor("user-1", accessExpiresAtSeconds = 1L)).isSignedIn.first())
     }
+
+    @Test
+    fun sessionPastItsDeadline_isNotSignedInEvenWithAUsableAccessToken() = runTest {
+        val ended: AuthSession = sessionFor("user-1", refreshExpiresAt = Instant.ofEpochSecond(1L))
+        assertFalse(repoWith(ended).isSignedIn.first())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun isSignedIn_turnsFalseWhenTheDeadlinePasses() = runTest {
+        // The deadline comes from the real clock; the wait runs on virtual time.
+        val ending: AuthSession = sessionFor("user-1", refreshExpiresAt = Instant.now().plusSeconds(3600))
+        repoWith(ending).isSignedIn.test {
+            assertTrue(awaitItem())
+            testScheduler.advanceTimeBy(3_600_001)
+            assertFalse(awaitItem())
+        }
+    }
+
     @Test
     fun login_success_requestsSyncOnce() = runTest {
         val store = FakeTokenStore(null)

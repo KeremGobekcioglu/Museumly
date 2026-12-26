@@ -88,7 +88,7 @@ A pending row is a queue entry. Repeated edits overwrite the latest intent for t
 
 ### Account selection and guest hand-over
 
-[CurrentUserId](../data/src/main/java/com/kg/museumly/data/local/CurrentUserId.kt) reads a nonblank JWT subject and checks expiry. A missing, expired or unusable identity selects the guest owner `""`. A timer switches to guest on expiry even if token storage emits nothing. The server verifies the JWT signature. The foreground check uses the simpler expiry-based `isSignedIn` flow, so the syncer checks the actual owner again.
+[CurrentUserId](../data/src/main/java/com/kg/museumly/data/local/CurrentUserId.kt) follows the stored login session. No session, or one past `refreshExpiresAt`, selects the guest owner `""`. A timer switches to guest at that deadline even if storage emits nothing. Access token expiry does not change the owner. `isSignedIn` is derived from the same flow. The syncer still reads the owner again under Room's write lock, because the account can change after the foreground check.
 
 1. The repository uses `flatMapLatest` to switch visible rows when the active owner changes. Signing out leaves account rows on disk for the next sign-in.
 2. `observeSignIns()` watches owner changes even offline. `prepareOwner()` rechecks the expected account under Room's write lock. Guest additions win over prior account state, including a pending removal. The larger timestamp is kept for ordering in case the device clock moved backward.

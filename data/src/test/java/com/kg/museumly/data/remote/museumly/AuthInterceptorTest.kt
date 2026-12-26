@@ -4,6 +4,7 @@ import com.kg.museumly.domain.AuthTokenStoreInterface
 import com.kg.museumly.domain.model.AuthSession
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -16,12 +17,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
+import java.time.Instant
 import java.util.Base64
 
 private class FakeAuthTokenStore(initial: String?) : AuthTokenStoreInterface
 {
     val state: MutableStateFlow<String?> = MutableStateFlow(initial)
     override val token: Flow<String?> = state
+    override val session: Flow<AuthSession?> = state.map { current: String? ->
+        if (current == null) {
+            return@map null
+        }
+        return@map AuthSession("user-1", "google-1", current, "refresh-1", Instant.ofEpochSecond(4102444800L))
+    }
     override suspend fun save(session: AuthSession) {
         state.value = session.accessToken
     }

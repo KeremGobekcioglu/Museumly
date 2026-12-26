@@ -16,7 +16,7 @@ internal fun tokenWithPayload(payloadJson: String): String {
 
 /**
  * Protects readJwtExpiry's contract: anything that is not a readable JWT with a
- * numeric exp yields null, which AuthRepositoryImpl treats as "not signed in".
+ * numeric exp yields null, which toAuthSession treats as an unusable login.
  */
 class JwtExpiryTest {
 

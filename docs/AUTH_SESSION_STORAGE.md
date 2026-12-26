@@ -77,7 +77,9 @@ When Keystore is unavailable, Tink can silently save its keyset in plain text. T
 
 - Not tested on a real device: Keystore, a real login, and the reset after a lost master key.
   Quick check: sign in, force-stop, reopen, still signed in. "using an in-memory key" in Logcat (`AuthSessionAead`) means Keystore failed.
-- The refresh token is stored but not used. When the access token expires, the user is still signed out.
+- The refresh token is stored but not used. When the access token expires, the user stays signed in and keeps
+  owning their local data until `refreshExpiresAt`, but the server refuses the token: library sync waits, and a
+  401 (for example from `/me`) still clears the whole session.
 
 ## Check yourself
 

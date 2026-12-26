@@ -283,7 +283,7 @@ class FavoritesAndSharesSyncerTest {
     fun `captured owner receives all acknowledgements even when another user signs in during push`() = runBlocking {
         var ownerReads = 0
         val countedStore = object : AuthTokenStoreInterface by tokens {
-            override val token = tokens.token.onStart { ownerReads++ }
+            override val session = tokens.session.onStart { ownerReads++ }
         }
         val countedSyncer = FavoritesAndSharesSyncer(database, favorites, shares, countedStore, api)
         addArtworks(2..3)
@@ -602,7 +602,7 @@ class FavoritesAndSharesSyncerTest {
         seedSynced("bob")
         var ownerReads = 0
         val countedStore = object : AuthTokenStoreInterface by tokens {
-            override val token = tokens.token.onStart { ownerReads++ }
+            override val session = tokens.session.onStart { ownerReads++ }
         }
         val countedSyncer = FavoritesAndSharesSyncer(database, favorites, shares, countedStore, api)
         api.onPull = {

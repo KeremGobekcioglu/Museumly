@@ -14,7 +14,7 @@ class AuthTokenStore @Inject constructor(
     private val sessionStore: DataStore<AuthSession?>
 ) : AuthTokenStoreInterface {
 
-    val session: Flow<AuthSession?> = sessionStore.data
+    override val session: Flow<AuthSession?> = sessionStore.data
 
     override val token: Flow<String?> = session.map { current: AuthSession? ->
         return@map current?.accessToken

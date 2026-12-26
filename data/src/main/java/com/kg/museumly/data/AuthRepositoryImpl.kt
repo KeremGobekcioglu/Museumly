@@ -1,7 +1,8 @@
 package com.kg.museumly.data
 
 import android.util.Log
-import com.kg.museumly.data.local.isJwtUsable
+import com.kg.museumly.data.local.GUEST_USER_ID
+import com.kg.museumly.data.local.currentUserId
 import com.kg.museumly.data.remote.museumly.GoogleLoginRequest
 import com.kg.museumly.data.remote.museumly.LoginResponse
 import com.kg.museumly.data.remote.museumly.MuseumlyApi
@@ -32,19 +33,15 @@ class AuthRepositoryImpl @Inject constructor(
 ) : AuthRepository
 {
     /**
-     * The flow runs like this:
-     * - save(session) writes the file, so token emits the new access token and isSignedIn emits true.
-     * save() no longer always means true: a stored but expired token now emits false.
-     * - clear() stores null, so token emits null and isSignedIn emits false.
+     * Signed in means local data has an owner, so this can never disagree with currentUserId().
+     * - save(session) emits true, even once its access token has expired.
+     * - clear() emits false, and so does reaching refreshExpiresAt.
      * - The nav graph, the favorites prompt and profile all collect this one flow. Nobody sets a boolean by hand.
      */
-    override val isSignedIn: Flow<Boolean> = authTokenStore.token.map { token: String? ->
-        if (token == null) {
-            return@map false
-        }
-        val nowSeconds: Long = System.currentTimeMillis() / 1000
-        return@map isJwtUsable(token, nowSeconds)
+    override val isSignedIn: Flow<Boolean> = authTokenStore.currentUserId().map { userId: String ->
+        return@map userId != GUEST_USER_ID
     }
+
     override suspend fun loginWithGoogle(idToken: String): Boolean {
         val response : LoginResponse = try {
             museumlyApi.loginWithGoogle(GoogleLoginRequest(idToken))

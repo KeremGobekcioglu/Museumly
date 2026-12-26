@@ -421,8 +421,8 @@ class ArtworkRepositoryImplTest {
         repository().artworkWithDetail("met:1")
         // Freeze the tap's first owner snapshot while sign-in finishes its transfer.
         val delayedStore = object : AuthTokenStoreInterface by tokens {
-            override val token = flow {
-                val captured = tokens.token.value
+            override val session = flow {
+                val captured = tokens.session.value
                 if (captured == null) {
                     tokens.signIn("alice")
                     syncer.transferGuestRows("alice")
@@ -452,6 +452,18 @@ class ArtworkRepositoryImplTest {
         repository.setFavorite(id, true)
         assertEquals(FavoriteState.PENDING_ADD, database.favoritesDao().row("alice", id)?.state)
         assertEquals(id, repository.getFavoriteById(id)?.id)
+    }
+
+    @Test
+    fun `a favorite made after the access token expired still belongs to the user`() = runBlocking {
+        val repository = repository()
+        repository.artworkWithDetail("met:1")
+        tokens.signIn("alice", accessExpiresAtSeconds = 1L)
+
+        repository.setFavorite("met:1", true)
+
+        assertEquals(FavoriteState.PENDING_ADD, database.favoritesDao().row("alice", "met:1")?.state)
+        assertNull(database.favoritesDao().row("", "met:1"))
     }
 
     @Test
