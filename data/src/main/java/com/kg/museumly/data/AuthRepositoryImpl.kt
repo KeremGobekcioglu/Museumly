@@ -5,6 +5,7 @@ import com.kg.museumly.data.local.GUEST_USER_ID
 import com.kg.museumly.data.local.currentUserId
 import com.kg.museumly.data.remote.museumly.GoogleLoginRequest
 import com.kg.museumly.data.remote.museumly.LoginResponse
+import com.kg.museumly.data.remote.museumly.LogoutRequest
 import com.kg.museumly.data.remote.museumly.MuseumlyApi
 import com.kg.museumly.data.remote.museumly.toAuthSession
 import com.kg.museumly.domain.ApiResult
@@ -14,10 +15,14 @@ import com.kg.museumly.domain.LibrarySyncScheduler
 import com.kg.museumly.domain.ProfileRepository
 import com.kg.museumly.domain.model.AuthSession
 import com.kg.museumly.domain.model.UserProfile
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import retrofit2.HttpException
+import retrofit2.Response
 import java.io.IOException
 import javax.inject.Inject
 
@@ -81,7 +86,39 @@ class AuthRepositoryImpl @Inject constructor(
     }
 
     override suspend fun signOut() {
+
+        // Read it before deleting it: the server needs the refresh token.
+        val session: AuthSession? = authTokenStore.session.first()
+        // Phone first, so sign-out is instant and works offline.
         authTokenStore.clear()
         profileRepository.clear()
+        if (session != null) {
+            endServerSession(session.refreshToken)
+        }
+    }
+
+    /**
+     * One try. If it fails, the server session stays valid until it expires.
+     *
+     * Why NonCancellable? ProfileViewModel starts the sign-out in viewModelScope.
+     * If that screen closes, its coroutines are cancelled, and the request would be too.
+     * This line lets it finish. It can't hang, because your client stops every request after 10 seconds.
+     */
+    private suspend fun endServerSession(refreshToken: String)
+    {
+        try {
+            // Leaving the Profile screen must not cancel this request.
+            withContext(NonCancellable)
+            {
+                val response: Response<Unit> = museumlyApi.logout(LogoutRequest(refreshToken))
+                if (!response.isSuccessful) {
+                    Log.w(TAG, "Logout answered HTTP ${response.code()}")
+                }
+            }
+        }
+        catch (e: IOException)
+        {
+            Log.w(TAG, "Logout did not reach the server: ${e.javaClass.simpleName}")
+        }
     }
 }

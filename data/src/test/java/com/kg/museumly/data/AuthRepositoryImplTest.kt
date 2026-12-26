@@ -2,6 +2,7 @@ package com.kg.museumly.data
 
 import app.cash.turbine.test
 import com.kg.museumly.data.remote.museumly.LoginResponse
+import com.kg.museumly.data.remote.museumly.LogoutRequest
 import com.kg.museumly.data.remote.museumly.MuseumlyApi
 import com.kg.museumly.domain.ApiResult
 import com.kg.museumly.domain.AuthTokenStoreInterface
@@ -12,12 +13,16 @@ import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.just
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -36,6 +41,7 @@ import org.junit.Assert.assertEquals
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 /**
@@ -96,6 +102,7 @@ class AuthRepositoryImplTest {
     private fun loginRepo(store: FakeTokenStore, me: ApiResult<UserProfile>): AuthRepositoryImpl {
         val api: MuseumlyApi = mockk {
             coEvery { loginWithGoogle(any()) } returns loginResponse()
+            coEvery { logout(any()) } returns Response.success(Unit)
         }
         val profiles: ProfileRepository = mockk {
             coEvery { clear() } just Runs
@@ -234,5 +241,61 @@ class AuthRepositoryImplTest {
         assertNull(store.state.value)
         assertEquals(0, scheduler.nowRequests)
         assertEquals(0, scheduler.afterChangeRequests)
+    }
+
+    private fun signOutRepo(store: FakeTokenStore, api: MuseumlyApi): AuthRepositoryImpl {
+        val profiles: ProfileRepository = mockk { coEvery { clear() } just Runs }
+        return AuthRepositoryImpl(api, store, profiles, scheduler)
+    }
+
+    @Test
+    fun signOut_clearsThePhoneFirst_thenEndsTheServerSession() = runTest {
+        val store = FakeTokenStore(sessionFor("user-1"))
+        var sentToken: String? = null
+        var phoneWasCleared = false
+        val api: MuseumlyApi = mockk {
+            coEvery { logout(any()) } answers {
+                sentToken = firstArg<LogoutRequest>().refreshToken
+                phoneWasCleared = store.state.value == null
+                Response.success(Unit)
+            }
+        }
+
+        signOutRepo(store, api).signOut()
+
+        assertEquals("refresh-user-1", sentToken)
+        assertTrue(phoneWasCleared)
+    }
+
+    @Test
+    fun signOut_offline_stillSignsOut() = runTest {
+        val store = FakeTokenStore(sessionFor("user-1"))
+        val api: MuseumlyApi = mockk { coEvery { logout(any()) } throws IOException("offline") }
+
+        signOutRepo(store, api).signOut()
+
+        assertNull(store.state.value)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun signOut_leavingTheScreen_stillReachesTheServer() = runTest {
+        val serverAnswers = CompletableDeferred<Unit>()
+        var finished = false
+        val api: MuseumlyApi = mockk {
+            coEvery { logout(any()) } coAnswers {
+                serverAnswers.await()
+                finished = true
+                Response.success(Unit)
+            }
+        }
+        val job: Job = launch { signOutRepo(FakeTokenStore(sessionFor("user-1")), api).signOut() }
+        runCurrent() // sign-out is now waiting for the server
+
+        job.cancel()
+        serverAnswers.complete(Unit)
+        job.join()
+
+        assertTrue(finished)
     }
 }

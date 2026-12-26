@@ -1,14 +1,17 @@
 package com.kg.museumly.data
 
 import android.util.Log
+import com.kg.museumly.data.local.currentUserId
 import com.kg.museumly.data.remote.museumly.MuseumlyApi
 import com.kg.museumly.data.remote.museumly.toUserProfile
 import com.kg.museumly.domain.ApiResult
+import com.kg.museumly.domain.AuthTokenStoreInterface
 import com.kg.museumly.domain.ProfileRepository
 import com.kg.museumly.domain.ProfileStoreInterface
 import com.kg.museumly.domain.model.UserProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.SerializationException
 import retrofit2.HttpException
 import java.io.IOException
@@ -20,6 +23,7 @@ private const val TAG: String = "ProfileRepository"
 class ProfileRepositoryImpl @Inject constructor(
     private val museumlyApi: MuseumlyApi,
     private val profileStore: ProfileStoreInterface,
+    private val authTokenStore: AuthTokenStoreInterface,
 ) : ProfileRepository {
 
     override val profile: Flow<UserProfile?> = profileStore.profile
@@ -43,6 +47,10 @@ class ProfileRepositoryImpl @Inject constructor(
         } catch (e: DateTimeParseException) {
             Log.e(TAG, "Bad createdAt from /me", e)
             return ApiResult.Rejected("Bad createdAt")
+        }
+        // The user may have signed out or switched account while /me was loading.
+        if (profile.id != authTokenStore.currentUserId().first()) {
+            return ApiResult.Failed(IllegalStateException("Account changed during /me"))
         }
         profileStore.save(profile)
         return ApiResult.Success(profile)
