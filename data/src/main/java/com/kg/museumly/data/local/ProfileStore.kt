@@ -46,6 +46,21 @@ class ProfileStore @Inject constructor(
     }
 
     override suspend fun clearIf(userId: String) {
-        TODO("Account deletion, step 2")
+        context.profileStore.edit {
+            prefs ->
+                val raw: String? = prefs[profileKey]
+                if(raw != null)
+                {
+                    val cached: UserProfile? = runCatching {
+                        json.decodeFromString<MeResponse>(raw).toUserProfile()
+                    }.getOrNull()
+                    // Unreadable: we can't tell whose it is, and the app can't use it anyway.
+                    if(cached == null || cached.id == userId)
+                    {
+                        prefs.remove(profileKey)
+                    }
+                }
+
+        }
     }
 }

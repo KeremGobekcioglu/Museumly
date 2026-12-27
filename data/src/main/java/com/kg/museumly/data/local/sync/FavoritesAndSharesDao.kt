@@ -43,4 +43,7 @@ interface FavoritesAndSharesDao {
         )
     """)
     suspend fun latestPendingTime(owner: String): Long?
+
+    @Query("DELETE FROM library_sync WHERE owner = :owner")
+    suspend fun deleteVersion(owner: String)
 }

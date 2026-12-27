@@ -69,4 +69,7 @@ interface FavoritesDao {
 
     @Query("DELETE FROM favorites WHERE owner = ''")
     suspend fun deleteGuestRows()
+
+    @Query("DELETE FROM favorites WHERE owner = :owner")
+    suspend fun deleteAllOf(owner: String)
 }

@@ -46,4 +46,7 @@ interface SharesDao {
 
     @Query("DELETE FROM shares WHERE owner = ''")
     suspend fun deleteGuestRows()
+
+    @Query("DELETE FROM shares WHERE owner = :owner")
+    suspend fun deleteAllOf(owner: String)
 }
