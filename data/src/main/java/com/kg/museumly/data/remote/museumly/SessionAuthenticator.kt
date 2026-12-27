@@ -2,6 +2,8 @@ package com.kg.museumly.data.remote.museumly
 
 
 import com.kg.museumly.domain.AuthTokenStoreInterface
+import com.kg.museumly.domain.DeletionStoreInterface
+import com.kg.museumly.domain.ProfileStoreInterface
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import okhttp3.Authenticator
@@ -17,7 +19,9 @@ private const val MAX_PROBLEM_BYTES: Long = 64 * 1024L
 class SessionAuthenticator @Inject constructor(
     private val refresher: SessionRefresher,
     private val store: AuthTokenStoreInterface,
-    private val json: Json
+    private val json: Json,
+    private val deletionStore: DeletionStoreInterface,
+    private val profileStore: ProfileStoreInterface,
 ): Authenticator {
 
     override fun authenticate(route: Route?, response: Response): Request? {

@@ -14,6 +14,13 @@ interface DeletionStoreInterface
     /** Saves DELETION_PENDING with this session's tokens. Replaces this user's older record. */
     suspend fun add(session: AuthSession, email: String?, photoUrl: String?)
 
+    /**
+     * The server says this account no longer exists.
+     * Saves CLEANUP_PENDING(serverConfirmed = true), without tokens. A REMINDER of this user is replaced.
+     * Does nothing for DELETION_PENDING or CLEANUP_PENDING: that deletion is already on its way.
+     */
+    suspend fun addAlreadyDeleted(session: AuthSession, email: String?, photoUrl: String?)
+
     /** Null when there are none, or when they can't be decrypted. */
     suspend fun credentials(userId: String) : DeletionCredentials?
 

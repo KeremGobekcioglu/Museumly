@@ -2,8 +2,10 @@ package com.kg.museumly
 
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import com.kg.museumly.domain.AccountDeletion
 import com.kg.museumly.domain.AuthRepository
 import com.kg.museumly.domain.LibrarySyncScheduler
+import com.kg.museumly.domain.NetworkMonitor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -11,6 +13,8 @@ import kotlinx.coroutines.launch
 class ForegroundSyncObserver(
     private val authRepository: AuthRepository,
     private val syncScheduler: LibrarySyncScheduler,
+    private val accountDeletion: AccountDeletion,
+    private val networkMonitor: NetworkMonitor,
     private val scope: CoroutineScope
 ) : DefaultLifecycleObserver
 {

@@ -15,8 +15,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import androidx.lifecycle.ProcessLifecycleOwner
+import com.kg.museumly.domain.AccountDeletion
 import com.kg.museumly.domain.AuthRepository
 import com.kg.museumly.domain.LibrarySyncScheduler
+import com.kg.museumly.domain.NetworkMonitor
 @HiltAndroidApp
 class Museumly : Application(), SingletonImageLoader.Factory, Configuration.Provider {
     @Inject lateinit var imageLoader: ImageLoader
@@ -24,6 +26,8 @@ class Museumly : Application(), SingletonImageLoader.Factory, Configuration.Prov
     @Inject lateinit var workerFactory: HiltWorkerFactory
     @Inject lateinit var authRepository: AuthRepository
     @Inject lateinit var syncScheduler: LibrarySyncScheduler
+    @Inject lateinit var accountDeletion: AccountDeletion
+    @Inject lateinit var networkMonitor: NetworkMonitor
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -40,6 +44,8 @@ class Museumly : Application(), SingletonImageLoader.Factory, Configuration.Prov
             ForegroundSyncObserver(
                 authRepository,
                 syncScheduler,
+                accountDeletion,
+                networkMonitor,
                 applicationScope
             )
         )

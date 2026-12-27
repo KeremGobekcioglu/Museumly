@@ -16,4 +16,9 @@ class LibrarySyncExecution @Inject constructor(
             syncer.sync()
         }
     }
+
+    /** Runs the action while no sync is running. The action must not call sync(): that would wait for itself. */
+    suspend fun <T> whileNoSync(action: suspend () -> T): T {
+        TODO("Account deletion, step 3")
+    }
 }

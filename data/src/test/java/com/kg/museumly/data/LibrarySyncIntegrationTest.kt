@@ -29,6 +29,8 @@ import com.kg.museumly.data.testutil.FakeArtworkListApi
 import com.kg.museumly.data.testutil.FakeLibraryApi
 import com.kg.museumly.data.testutil.FakeTokenStore
 import com.kg.museumly.data.testutil.sampleDto
+import com.kg.museumly.domain.AccountDeletion
+import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -65,7 +67,7 @@ class LibrarySyncIntegrationTest {
             LibrarySyncRequestWorker::class.java.name ->
                 LibrarySyncRequestWorker(appContext, workerParameters)
             LibrarySyncWorker::class.java.name ->
-                LibrarySyncWorker(appContext, workerParameters, execution)
+                LibrarySyncWorker(appContext, workerParameters, execution, mockk<AccountDeletion>(relaxed = true))
             else -> null
         }
     }

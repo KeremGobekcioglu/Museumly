@@ -7,6 +7,9 @@ import com.kg.museumly.data.remote.museumly.DeletionApi
 import com.kg.museumly.data.remote.museumly.RefreshApi
 import com.kg.museumly.data.remote.museumly.RefreshResponse
 import com.kg.museumly.data.remote.museumly.SessionRefresher
+import com.kg.museumly.data.sync.FavoritesAndSharesSyncer
+import com.kg.museumly.data.sync.LibrarySyncExecution
+import com.kg.museumly.data.sync.SyncResult
 import com.kg.museumly.data.testutil.FakeDeletionApi
 import com.kg.museumly.data.testutil.FakeDeletionStore
 import com.kg.museumly.data.testutil.FakeLocalAccountDataCleaner
@@ -27,6 +30,8 @@ import com.kg.museumly.domain.model.DeletionCredentials
 import com.kg.museumly.domain.model.DeletionRecord
 import com.kg.museumly.domain.model.DeletionState
 import com.kg.museumly.domain.model.UserProfile
+import io.mockk.coEvery
+import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -34,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -76,6 +82,7 @@ private val NOW: Instant = Instant.parse("2026-12-27T10:00:00Z")
 @Config(sdk = [34])
 class AccountDeletionImplTest {
     private val json: Json = NetworkModule.provideJson()
+    private val syncer: FavoritesAndSharesSyncer = mockk { coEvery { sync() } returns SyncResult.SUCCESS }
     private val alice: AuthSession = sessionFor("alice")
     private val bora: AuthSession = sessionFor("bora")
     private val newToken: String = tokenWithPayload("""{"sub":"alice","exp":4102444801}""")
@@ -96,6 +103,7 @@ class AccountDeletionImplTest {
         val network = FakeNetworkMonitor()
         val clock = MovableClock(NOW)
         val refresher = SessionRefresher(tokens, refreshApi, json)
+        val librarySync = LibrarySyncExecution(syncer)
         val deletion: AccountDeletionImpl = deletionWith(refreshApi, deletionApi)
 
         init {
@@ -114,6 +122,7 @@ class AccountDeletionImplTest {
                 networkMonitor = network,
                 json = json,
                 clock = clock,
+                librarySync = librarySync,
             )
         }
 
@@ -1054,5 +1063,78 @@ class AccountDeletionImplTest {
         assertEquals(listOf("refresh-alice"), refreshed.refreshApi.sentTokens)
         assertEquals(listOf(bearer(old), "Bearer $newToken"), refreshed.deletionApi.bearers)
         assertNull(refreshed.store.record("alice"))
+    }
+
+    // --- The sync lock and a deletion on another phone ---
+
+    // L3
+    @Test
+    fun syncLock_isFreeDuringDeleteAndTheWaitsAfterATimeout() = runTest {
+        val phone = Phone()
+        val syncs: MutableList<String> = Collections.synchronizedList(mutableListOf())
+        suspend fun syncDuring(moment: String) {
+            val result: SyncResult? = withTimeoutOrNull(100) { phone.librarySync.sync() }
+            syncs.add("$moment: $result")
+        }
+        phone.deletionApi.answer = {
+            val number: Int = phone.deletionApi.bearers.size
+            syncDuring("DELETE $number")
+            if (number < 3) {
+                launch {
+                    // Inside the wait of 1 s or 2 s that follows.
+                    delay(500)
+                    syncDuring("wait $number")
+                }
+            }
+            timedOut()
+        }
+
+        phone.deletion.request("alice")
+
+        assertEquals(
+            listOf(
+                "DELETE 1: SUCCESS", "wait 1: SUCCESS",
+                "DELETE 2: SUCCESS", "wait 2: SUCCESS",
+                "DELETE 3: SUCCESS",
+            ),
+            syncs,
+        )
+    }
+
+    // R7
+    @Test
+    fun finishLocalWork_closesTheDeletedUsersSessionBeforeCleaning() = runTest {
+        val open = Phone()
+        open.store.seed(alice, DeletionState.CLEANUP_PENDING, serverConfirmed = true)
+        open.deletion.finishLocalWork()
+        assertEquals(listOf("session closed alice", "cleaned alice", "record removed alice"), open.events)
+        assertNull(open.tokens.session.value)
+
+        val other = Phone(session = bora, profile = profileFor("bora"))
+        other.store.seed(alice, DeletionState.CLEANUP_PENDING, serverConfirmed = true)
+        other.deletion.finishLocalWork()
+        assertEquals(listOf("cleaned alice", "record removed alice"), other.events)
+        assertEquals(bora, other.tokens.session.value)
+    }
+
+    // R7
+    @Test
+    fun finishLocalWork_deletedUsersSessionDoesNotClose_isNotCleanedYet() = runTest {
+        val phone = Phone()
+        phone.store.seed(alice, DeletionState.CLEANUP_PENDING, serverConfirmed = true)
+        phone.store.seed(bora, DeletionState.CLEANUP_PENDING, serverConfirmed = true)
+        val before: DeletionRecord? = phone.store.record("alice")
+        phone.tokens.failOnClose = true
+
+        phone.deletion.finishLocalWork()
+
+        assertEquals(listOf("bora"), phone.cleaner.requested)
+        assertEquals(before, phone.store.record("alice"))
+        assertNull(phone.store.record("bora"))
+
+        phone.tokens.failOnClose = false
+        phone.deletion.finishLocalWork()
+        assertNull(phone.tokens.session.value)
+        assertNull(phone.store.record("alice"))
     }
 }

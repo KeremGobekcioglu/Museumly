@@ -6,7 +6,9 @@ import com.kg.museumly.data.remote.museumly.toMeResponse
 import com.kg.museumly.data.remote.museumly.toUserProfile
 import com.kg.museumly.data.testutil.FakeProfileStore
 import com.kg.museumly.data.testutil.FakeTokenStore
+import com.kg.museumly.data.testutil.sessionFor
 import com.kg.museumly.domain.ApiResult
+import com.kg.museumly.domain.model.AuthSession
 import com.kg.museumly.domain.model.UserProfile
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -115,5 +117,21 @@ class ProfileRepositoryImplTest {
 
         assertTrue(result is ApiResult.Failed)
         assertNull(store.state.value)
+    }
+
+    // P1
+    @Test
+    fun refresh_sessionClosedRightBeforeTheWrite_savesNothing() = runTest {
+        for (next: AuthSession? in listOf(null, sessionFor("bora"))) {
+            tokens.signIn(me.id)
+            val api: MuseumlyApi = mockk { coEvery { getMe() } returns me }
+            val store = FakeProfileStore(null)
+            store.beforeWrite = { tokens.session.value = next }
+
+            val result: ApiResult<UserProfile> = ProfileRepositoryImpl(api, store, tokens).refresh()
+
+            assertNull("Next session: ${next?.userId}", store.state.value)
+            assertTrue("Next session: ${next?.userId}", result is ApiResult.Failed)
+        }
     }
 }

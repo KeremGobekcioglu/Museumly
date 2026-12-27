@@ -1,6 +1,8 @@
 package com.kg.museumly.data.remote.museumly
 
 import com.kg.museumly.data.di.NetworkModule
+import com.kg.museumly.data.testutil.FakeDeletionStore
+import com.kg.museumly.data.testutil.FakeProfileStore
 import com.kg.museumly.data.testutil.FakeTokenStore
 import com.kg.museumly.data.testutil.sampleDto
 import kotlinx.coroutines.runBlocking
@@ -35,7 +37,11 @@ class LibraryApiTest {
         val json: Json = NetworkModule.provideJson()
         val refresher = SessionRefresher(tokens, NetworkModule.provideRefreshApi(localClient, json), json)
         val client = NetworkModule.provideMuseumlyOkHttpClient(
-            localClient, AuthInterceptor(tokens), SessionAuthenticator(refresher, tokens, json)
+            localClient,
+            AuthInterceptor(tokens),
+            SessionAuthenticator(
+                refresher, tokens, json, FakeDeletionStore(mutableListOf()), FakeProfileStore(null)
+            ),
         )
         api = NetworkModule.provideLibraryApi(client, json)
     }

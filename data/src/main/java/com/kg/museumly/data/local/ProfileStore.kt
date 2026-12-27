@@ -41,6 +41,10 @@ class ProfileStore @Inject constructor(
         }
     }
 
+    override suspend fun saveIf(profile: UserProfile, isAllowed: suspend () -> Boolean): Boolean {
+        TODO("Account deletion, step 3")
+    }
+
     override suspend fun clear() {
         context.profileStore.edit { prefs -> prefs.remove(profileKey) }
     }

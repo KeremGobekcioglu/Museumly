@@ -326,4 +326,68 @@ class DeletionStoreTest {
             }
         }
     }
+
+    // R1
+    @Test
+    fun addAlreadyDeleted_savesAFreshRecordWithoutTokens() {
+        val expected: DeletionRecord = pending(ali, "new@example.com", NEW_PHOTO)
+            .copy(state = DeletionState.CLEANUP_PENDING, serverConfirmed = true)
+        for (hasReminder: Boolean in listOf(false, true)) {
+            file.delete()
+            val key: Aead = newKey()
+            withStore(key) { store: DeletionStoreInterface ->
+                store.add(bora, "bora@example.com", BORA_PHOTO)
+                if (hasReminder) {
+                    store.add(ali, "old@example.com", ALI_PHOTO)
+                    store.setRetryNotBefore(ali.userId, Instant.parse("2026-12-27T10:00:00Z"))
+                    store.markReminder(ali.userId)
+                }
+
+                store.addAlreadyDeleted(ali, "new@example.com", NEW_PHOTO)
+            }
+
+            val raw: String = file.readText()
+            for (token: String in listOf(ali.accessToken, ali.refreshToken)) {
+                assertFalse("The file shows $token", raw.contains(token))
+            }
+            withStore(key) { store: DeletionStoreInterface ->
+                assertEquals(2, store.records.first().size)
+                assertEquals("Reminder: $hasReminder", expected, recordOf(store, ali))
+                assertNull(store.credentials(ali.userId))
+                assertBoraIsUnchanged(store)
+            }
+        }
+    }
+
+    // R1
+    @Test
+    fun addAlreadyDeleted_leavesARunningDeletionAlone() {
+        for (state: DeletionState in listOf(DeletionState.DELETION_PENDING, DeletionState.CLEANUP_PENDING)) {
+            file.delete()
+            withStore(newKey()) { store: DeletionStoreInterface ->
+                store.add(bora, "bora@example.com", BORA_PHOTO)
+                store.add(ali, "ali@example.com", ALI_PHOTO)
+                store.setRetryNotBefore(ali.userId, Instant.parse("2026-12-27T10:00:00Z"))
+                if (state == DeletionState.CLEANUP_PENDING) {
+                    store.markCleanup(ali.userId, serverConfirmed = false)
+                }
+                val record: DeletionRecord? = recordOf(store, ali)
+                val credentials: DeletionCredentials? = store.credentials(ali.userId)
+                assertEquals(state, record?.state)
+
+                store.addAlreadyDeleted(session("ali", "a2"), "new@example.com", NEW_PHOTO)
+
+                assertEquals(2, store.records.first().size)
+                assertEquals(record, recordOf(store, ali))
+                assertEquals("$state", credentials, store.credentials(ali.userId))
+                assertBoraIsUnchanged(store)
+            }
+            assertFalse("The file shows a token", file.readText().contains("refresh-of-"))
+        }
+    }
+
+    private suspend fun assertBoraIsUnchanged(store: DeletionStoreInterface) {
+        assertEquals(pending(bora, "bora@example.com", BORA_PHOTO), recordOf(store, bora))
+        assertEquals(credentialsOf(bora), store.credentials(bora.userId))
+    }
 }

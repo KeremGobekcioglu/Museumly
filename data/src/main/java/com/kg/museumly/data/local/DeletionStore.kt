@@ -215,6 +215,10 @@ private class DeletionStore(
         }
     }
 
+    override suspend fun addAlreadyDeleted(session: AuthSession, email: String?, photoUrl: String?) {
+        TODO("Account deletion, step 3")
+    }
+
     override suspend fun credentials(userId: String): DeletionCredentials? {
         for(item: StoredDeletion in dataStore.data.first())
         {

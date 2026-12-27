@@ -1,12 +1,16 @@
 package com.kg.museumly.data.di
 
+import com.kg.museumly.data.AccountDeletionImpl
 import com.kg.museumly.data.ArtworkRepositoryImpl
 import com.kg.museumly.data.AuthRepositoryImpl
 import com.kg.museumly.data.sync.FavoritesAndSharesSyncer
+import com.kg.museumly.data.LocalAccountDataCleanerImpl
 import com.kg.museumly.data.ProfileRepositoryImpl
+import com.kg.museumly.domain.AccountDeletion
 import com.kg.museumly.domain.ArtworkRepository
 import com.kg.museumly.domain.AuthRepository
 import com.kg.museumly.domain.GuestTransfer
+import com.kg.museumly.domain.LocalAccountDataCleaner
 import com.kg.museumly.domain.ProfileRepository
 import dagger.Binds
 import dagger.Module
@@ -46,4 +50,16 @@ abstract class RepositoryModule
     abstract fun bindLibrarySyncScheduler(
         impl: WorkManagerLibrarySyncScheduler
     ): LibrarySyncScheduler
+
+    @Binds
+    @Singleton
+    abstract fun bindAccountDeletion(
+        impl: AccountDeletionImpl
+    ): AccountDeletion
+
+    @Binds
+    @Singleton
+    abstract fun bindLocalAccountDataCleaner(
+        impl: LocalAccountDataCleanerImpl
+    ): LocalAccountDataCleaner
 }

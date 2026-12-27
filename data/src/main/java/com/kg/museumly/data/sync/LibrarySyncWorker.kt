@@ -6,13 +6,15 @@ import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.kg.museumly.data.BuildConfig
+import com.kg.museumly.domain.AccountDeletion
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 @HiltWorker
 class LibrarySyncWorker @AssistedInject constructor(
     @Assisted context: Context,
     @Assisted params: WorkerParameters,
-    private val execution: LibrarySyncExecution
+    private val execution: LibrarySyncExecution,
+    private val accountDeletion: AccountDeletion,
 ) : CoroutineWorker(context, params)
 {
     override suspend fun doWork(): Result {

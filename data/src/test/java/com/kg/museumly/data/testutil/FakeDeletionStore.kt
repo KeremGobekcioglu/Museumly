@@ -11,7 +11,7 @@ import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
-enum class StoreWrite { ADD, REPLACE_CREDENTIALS, RETRY_TIME, CLEANUP, REMINDER, REMOVE }
+enum class StoreWrite { ADD, ALREADY_DELETED, REPLACE_CREDENTIALS, RETRY_TIME, CLEANUP, REMINDER, REMOVE }
 
 fun credentialsOf(session: AuthSession): DeletionCredentials {
     return DeletionCredentials(session.accessToken, session.refreshToken, session.refreshExpiresAt)
@@ -62,6 +62,25 @@ class FakeDeletionStore(private val events: MutableList<String>) : DeletionStore
         savedCredentials[session.userId] = credentialsOf(session)
         events.add("record saved ${session.userId}")
         afterAdd()
+    }
+
+    override suspend fun addAlreadyDeleted(session: AuthSession, email: String?, photoUrl: String?) {
+        failIfAsked(StoreWrite.ALREADY_DELETED, session.userId)
+        val existing: DeletionRecord? = record(session.userId)
+        if (existing != null && existing.state != DeletionState.REMINDER) {
+            return
+        }
+        put(
+            DeletionRecord(
+                userId = session.userId,
+                googleSub = session.googleSub,
+                email = email,
+                photoUrl = photoUrl,
+                state = DeletionState.CLEANUP_PENDING,
+                serverConfirmed = true,
+            )
+        )
+        events.add("already deleted saved ${session.userId}")
     }
 
     override suspend fun credentials(userId: String): DeletionCredentials? {

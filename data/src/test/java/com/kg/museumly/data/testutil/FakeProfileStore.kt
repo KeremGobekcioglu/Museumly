@@ -25,8 +25,22 @@ class FakeProfileStore(initial: UserProfile?) : ProfileStoreInterface {
     val state: MutableStateFlow<UserProfile?> = MutableStateFlow(initial)
     override val profile: MutableStateFlow<UserProfile?> = state
 
+    /** Runs at the start of save and saveIf, like something that happens just before the write. */
+    @Volatile
+    var beforeWrite: () -> Unit = {}
+
     override suspend fun save(profile: UserProfile) {
+        beforeWrite()
         state.value = profile
+    }
+
+    override suspend fun saveIf(profile: UserProfile, isAllowed: suspend () -> Boolean): Boolean {
+        beforeWrite()
+        if (!isAllowed()) {
+            return false
+        }
+        state.value = profile
+        return true
     }
 
     override suspend fun clear() {

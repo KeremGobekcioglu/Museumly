@@ -28,6 +28,7 @@ import com.kg.museumly.data.local.readJwtSubject
 import com.kg.museumly.data.remote.museumly.RefreshRequest
 import com.kg.museumly.data.remote.museumly.RefreshResponse
 import com.kg.museumly.data.remote.museumly.readProblemCode
+import com.kg.museumly.data.sync.LibrarySyncExecution
 import com.kg.museumly.domain.model.DeletionCredentials
 import com.kg.museumly.domain.model.DeletionRecord
 import kotlinx.coroutines.delay
@@ -77,6 +78,7 @@ class AccountDeletionImpl @Inject constructor(
     private val networkMonitor: NetworkMonitor,
     private val json: Json,
     private val clock: java.time.Clock,
+    private val librarySync: LibrarySyncExecution,
 ) : AccountDeletion {
 
     // Two locks: this one keeps deletions apart, the gate in SessionRefresher keeps token refreshes out.

@@ -15,10 +15,12 @@ import com.kg.museumly.data.testutil.FakeArtworkListApi
 import com.kg.museumly.data.testutil.FakeLibraryApi
 import com.kg.museumly.data.testutil.FakeTokenStore
 import com.kg.museumly.data.testutil.sampleDto
+import com.kg.museumly.data.testutil.sessionFor
 import com.kg.museumly.data.remote.museum.ArtworkDto
 import com.kg.museumly.data.remote.museum.ListItemDto
 import com.kg.museumly.domain.AuthTokenStoreInterface
 import com.kg.museumly.domain.LoadOutcome
+import com.kg.museumly.domain.model.AuthSession
 import com.kg.museumly.domain.model.Era
 import com.kg.museumly.domain.model.Section
 import kotlinx.coroutines.CompletableDeferred
@@ -705,4 +707,75 @@ class ArtworkRepositoryImplTest {
             assertEquals(0, scheduler.afterChangeRequests)
             assertEquals(0, scheduler.nowRequests)
         }
+
+    private enum class Tap { FAVORITE, UNFAVORITE, SHARE }
+
+    // T1
+    @Test
+    fun `a tap that outlives the session writes nothing when nobody is signed in`() = runBlocking {
+        assertLateTapsChangeNothing(next = null)
+    }
+
+    // T1
+    @Test
+    fun `a tap that outlives the session writes nothing when Bora is signed in`() = runBlocking {
+        assertLateTapsChangeNothing(next = "bora")
+    }
+
+    /** Every tap with and without rows of Ali. Compared as a whole, so one run shows every wrong case. */
+    private suspend fun assertLateTapsChangeNothing(next: String?) {
+        repository().artworkWithDetail("met:1")
+        val expected: MutableMap<String, List<Any>> = mutableMapOf()
+        val actual: MutableMap<String, List<Any>> = mutableMapOf()
+        for (tap: Tap in Tap.entries) {
+            for (hasRows: Boolean in listOf(false, true)) {
+                for (owner: String in listOf("ali", "bora", "")) {
+                    database.favoritesDao().deleteAllOf(owner)
+                    database.sharesDao().deleteAllOf(owner)
+                }
+                if (hasRows) {
+                    database.favoritesDao().upsert(FavoriteEntity("ali", "met:1", 5L, FavoriteState.SYNCED))
+                    database.sharesDao().upsert(ShareEntity("ali", "met:1", 6L, ShareState.SYNCED))
+                }
+                val name = "$tap, rows before: $hasRows"
+                expected[name] = libraryState()
+
+                tapWhileAlisSessionCloses(tap, next)
+
+                actual[name] = libraryState()
+            }
+        }
+        assertEquals(expected, actual)
+    }
+
+    /** Rows of everybody, then the number of requested syncs. */
+    private suspend fun libraryState(): List<Any> {
+        val state: MutableList<Any> = mutableListOf()
+        for (owner: String in listOf("ali", "bora", "")) {
+            state.addAll(database.favoritesDao().rowsForOwner(owner))
+            state.addAll(database.sharesDao().rowsForOwner(owner))
+        }
+        state.add(scheduler.afterChangeRequests + scheduler.nowRequests)
+        return state
+    }
+
+    private suspend fun tapWhileAlisSessionCloses(tap: Tap, next: String?) {
+        tokens.signIn("ali")
+        // The first owner read still answers Ali, every later one sees the next session.
+        val delayedStore = object : AuthTokenStoreInterface by tokens {
+            override val session = flow {
+                val captured: AuthSession? = tokens.session.value
+                if (captured?.userId == "ali") {
+                    tokens.session.value = if (next == null) null else sessionFor(next)
+                }
+                emit(captured)
+            }
+        }
+        val repository: ArtworkRepositoryImpl = repository(delayedStore)
+        when (tap) {
+            Tap.FAVORITE -> repository.setFavorite("met:1", true)
+            Tap.UNFAVORITE -> repository.setFavorite("met:1", false)
+            Tap.SHARE -> repository.markShared("met:1")
+        }
+    }
 }
