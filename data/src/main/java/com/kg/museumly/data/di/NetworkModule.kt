@@ -3,6 +3,7 @@ package com.kg.museumly.data.di
 import com.kg.museumly.data.BuildConfig
 import com.kg.museumly.data.remote.museum.ArtworkListApi
 import com.kg.museumly.data.remote.museumly.AuthInterceptor
+import com.kg.museumly.data.remote.museumly.DeletionApi
 import com.kg.museumly.data.remote.museumly.LibraryApi
 import com.kg.museumly.data.remote.museumly.MuseumlyApi
 import com.kg.museumly.data.remote.museumly.RefreshApi
@@ -117,5 +118,11 @@ object NetworkModule
             .retryOnConnectionFailure(false)
             .build()
         return buildRetrofit(BuildConfig.API_BASE_URL, client, json).create(RefreshApi::class.java)
+    }
+
+    @Provides
+    @Singleton
+    fun provideDeletionApi(okHttpClient: OkHttpClient, json: Json): DeletionApi {
+        TODO("Account deletion, step 2")
     }
 }

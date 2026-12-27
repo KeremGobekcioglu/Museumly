@@ -44,4 +44,8 @@ class ProfileStore @Inject constructor(
     override suspend fun clear() {
         context.profileStore.edit { prefs -> prefs.remove(profileKey) }
     }
+
+    override suspend fun clearIf(userId: String) {
+        TODO("Account deletion, step 2")
+    }
 }

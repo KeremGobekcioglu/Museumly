@@ -4,14 +4,12 @@ import com.kg.museumly.data.remote.museumly.MeResponse
 import com.kg.museumly.data.remote.museumly.MuseumlyApi
 import com.kg.museumly.data.remote.museumly.toMeResponse
 import com.kg.museumly.data.remote.museumly.toUserProfile
+import com.kg.museumly.data.testutil.FakeProfileStore
 import com.kg.museumly.data.testutil.FakeTokenStore
 import com.kg.museumly.domain.ApiResult
-import com.kg.museumly.domain.ProfileStoreInterface
 import com.kg.museumly.domain.model.UserProfile
 import io.mockk.coEvery
 import io.mockk.mockk
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
@@ -33,13 +31,6 @@ import java.time.Instant
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ProfileRepositoryImplTest {
-
-    private class FakeProfileStore(initial: UserProfile?) : ProfileStoreInterface {
-        val state = MutableStateFlow(initial)
-        override val profile: Flow<UserProfile?> = state
-        override suspend fun save(profile: UserProfile) { state.value = profile }
-        override suspend fun clear() { state.value = null }
-    }
 
     private val me = MeResponse(
         id = "a37148d3-08b5-4ee8-82b1-8dd48d52c88d",

@@ -83,4 +83,9 @@ class SessionRefresher @Inject constructor(
         }
         return next.accessToken
     }
+
+    /** Runs the action while no refresh is running. Blocks the thread: call it on Dispatchers.IO. */
+    fun <T> whileNoRefresh(action: suspend () -> T) : T {
+        TODO("Account deletion, step 2")
+    }
 }

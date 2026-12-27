@@ -5,8 +5,9 @@ import com.kg.museumly.domain.AuthTokenStoreInterface
 import com.kg.museumly.domain.model.AuthSession
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
+import java.io.IOException
 import java.time.Instant
 
 // Year 2100, so tests need no clock.
@@ -27,11 +28,17 @@ fun sessionFor(
 }
 
 /** Like the real store: the session is the only state and the token is read from it. */
-class FakeTokenStore : AuthTokenStoreInterface {
+class FakeTokenStore(
+    private val events: MutableList<String> = mutableListOf(),
+) : AuthTokenStoreInterface {
     override val session: MutableStateFlow<AuthSession?> = MutableStateFlow(null)
     override val token: Flow<String?> = session.map { current: AuthSession? ->
         return@map current?.accessToken
     }
+
+    /** While true, closing the session fails like a full disk would. */
+    @Volatile
+    var failOnClose: Boolean = false
 
     val accessToken: String?
         get() {
@@ -47,15 +54,29 @@ class FakeTokenStore : AuthTokenStoreInterface {
     }
 
     override suspend fun clear() {
-        session.value = null
+        failIfAsked()
+        val previous: AuthSession? = session.getAndUpdate { null }
+        if (previous != null) {
+            events.add("session closed ${previous.userId}")
+        }
     }
 
     override suspend fun clearIf(expected: String) {
-        session.update { current: AuthSession? ->
+        failIfAsked()
+        val previous: AuthSession? = session.getAndUpdate { current: AuthSession? ->
             if (current?.accessToken == expected) {
-                return@update null
+                return@getAndUpdate null
             }
-            return@update current
+            return@getAndUpdate current
+        }
+        if (previous?.accessToken == expected) {
+            events.add("session closed ${previous.userId}")
+        }
+    }
+
+    private fun failIfAsked() {
+        if (failOnClose) {
+            throw IOException("disk full")
         }
     }
 
