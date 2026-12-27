@@ -279,15 +279,23 @@ class ArtworkRepositoryImpl @Inject constructor(
     }
 
     override suspend fun setFavorite(id: String, isFavorite: Boolean) {
-        val owner = currentUserId.first()
-        val changed = database.withTransaction {
-            if (artworkDao.byId(id) == null) return@withTransaction false
+        // Who tapped? This can be out of date a moment later, so it is checked again below.
+        val owner: String = currentUserId.first()
+        val changed: Boolean = database.withTransaction {
+            // Ali's session closed after his tap: drop it, or it could bring his deleted data back.
+            if (isFromClosedSession(owner)) {
+                return@withTransaction false
+            }
+            // A favorite needs its artwork row.
+            if (artworkDao.byId(id) == null) {
+                return@withTransaction false
+            }
             when {
                 isFavorite -> {
                     favoritesDao.upsert(FavoriteEntity(owner, id, nextChangeTime(owner)))
                     true
                 }
-                // guest returns false because there is nothing to sync between server. guest fully local.
+                // Guest rows are only on this phone, so there is nothing to sync.
                 owner == GUEST_USER_ID -> {
                     favoritesDao.remove(owner, id)
                     false
@@ -295,8 +303,8 @@ class ArtworkRepositoryImpl @Inject constructor(
                 // Even an unacknowledged add may have reached the server.
                 else -> favoritesDao.markPendingRemove(owner, id, nextChangeTime(owner)) > 0
             }
-
         }
+        // Only after the write is saved, and only if something changed.
         if (changed) {
             requestSyncAfterWrite(owner)
         }
@@ -323,23 +331,37 @@ class ArtworkRepositoryImpl @Inject constructor(
     }
 
     override suspend fun markShared(id: String) {
-        val owner = currentUserId.first()
-
-        val changed = database.withTransaction {
+        // Who shared? Checked again inside the write, like in setFavorite.
+        val owner: String = currentUserId.first()
+        val changed: Boolean = database.withTransaction {
+            if (isFromClosedSession(owner)) {
+                return@withTransaction false
+            }
+            // A share needs its artwork row.
             if (artworkDao.byId(id) == null) {
                 return@withTransaction false
             }
-
-            sharesDao.upsert(
-                ShareEntity(owner, id, nextChangeTime(owner))
-            )
-
+            sharesDao.upsert(ShareEntity(owner, id, nextChangeTime(owner)))
             true
         }
-
         if (changed) {
             requestSyncAfterWrite(owner)
         }
+    }
+
+    /**
+     * True when an account made this tap, but that account is not signed in any more.
+     * Call it only inside the Room transaction. A deletion closes the session first and cleans second:
+     * - still signed in: the cleaning comes later and removes this write too.
+     * - signed out: the tap must not be written.
+     */
+    private suspend fun isFromClosedSession(owner: String): Boolean {
+        // Never drop a guest's tap: during a sign-in it still has to reach the account.
+        if (owner == GUEST_USER_ID) {
+            return false
+        }
+        // Guest or Bora now: Ali's session is closed.
+        return currentUserId.first() != owner
     }
 
     private suspend fun requestSyncAfterWrite(owner: String) {
