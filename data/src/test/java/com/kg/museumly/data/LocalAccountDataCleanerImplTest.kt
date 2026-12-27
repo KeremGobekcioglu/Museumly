@@ -235,7 +235,7 @@ class LocalAccountDataCleanerImplTest {
         fillLibrary()
         cleaner.clean("ali", ALI_PHOTO)
         // Bora signed in between the two runs.
-        profiles.save(profileFor("bora"))
+        profiles.state.value = profileFor("bora")
         val bora: List<Any?> = rowsOf("bora")
         val guest: List<Any?> = rowsOf(GUEST)
 

@@ -35,14 +35,18 @@ class ProfileStore @Inject constructor(
         runCatching { json.decodeFromString<MeResponse>(raw).toUserProfile() }.getOrNull()
     }
 
-    override suspend fun save(profile: UserProfile) {
-        context.profileStore.edit { prefs ->
-            prefs[profileKey] = json.encodeToString(MeResponse.serializer(), profile.toMeResponse())
-        }
-    }
-
     override suspend fun saveIf(profile: UserProfile, isAllowed: suspend () -> Boolean): Boolean {
-        TODO("Account deletion, step 3")
+        var saved = false
+        // edit runs one write at a time, so clearIf waits until this block ends.
+        context.profileStore.edit { prefs ->
+            // Asked here, inside the write. Asked earlier, the answer could already be old.
+            if (isAllowed()) {
+                prefs[profileKey] = json.encodeToString(MeResponse.serializer(), profile.toMeResponse())
+                saved = true
+            }
+            // Not allowed: prefs is unchanged, so the old cache stays.
+        }
+        return saved
     }
 
     override suspend fun clear() {

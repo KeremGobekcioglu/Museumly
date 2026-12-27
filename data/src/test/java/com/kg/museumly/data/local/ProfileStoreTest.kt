@@ -33,7 +33,7 @@ class ProfileStoreTest {
     fun clearIf_onlyClearsThatUsersProfile() = runTest {
         val store = ProfileStore(ApplicationProvider.getApplicationContext(), NetworkModule.provideJson())
         val ali: UserProfile = profileFor("ali", "https://example.org/ali.jpg")
-        store.save(ali)
+        store.saveIf(ali) { true }
 
         store.clearIf("bora")
         assertEquals(ali, store.profile.first())
@@ -76,7 +76,7 @@ class ProfileStoreTest {
     fun saveIf_notAllowed_keepsTheOldCache() = runBlocking {
         val store = ProfileStore(ApplicationProvider.getApplicationContext(), NetworkModule.provideJson())
         store.clear()
-        store.save(profileFor("ali"))
+        store.saveIf(profileFor("ali")) { true }
 
         assertFalse(store.saveIf(profileFor("bora")) { false })
         assertEquals(profileFor("ali"), store.profile.first())

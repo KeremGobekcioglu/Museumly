@@ -49,10 +49,13 @@ class ProfileRepositoryImpl @Inject constructor(
             return ApiResult.Rejected("Bad createdAt")
         }
         // The user may have signed out or switched account while /me was loading.
-        if (profile.id != authTokenStore.currentUserId().first()) {
+        val saved: Boolean = profileStore.saveIf(profile) {
+            // Runs inside the write: is this profile still the signed-in user's?
+            return@saveIf profile.id == authTokenStore.currentUserId().first()
+        }
+        if (!saved) {
             return ApiResult.Failed(IllegalStateException("Account changed during /me"))
         }
-        profileStore.save(profile)
         return ApiResult.Success(profile)
     }
 
