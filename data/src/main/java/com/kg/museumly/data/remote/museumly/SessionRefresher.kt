@@ -85,7 +85,10 @@ class SessionRefresher @Inject constructor(
     }
 
     /** Runs the action while no refresh is running. Blocks the thread: call it on Dispatchers.IO. */
-    fun <T> whileNoRefresh(action: suspend () -> T) : T {
-        TODO("Account deletion, step 2")
+    fun <T> whileNoRefresh(action: suspend () -> T): T {
+        synchronized(gate) {
+            // The action must not call the backend: a 401 there would wait for this same gate.
+            return runBlocking { action() }
+        }
     }
 }

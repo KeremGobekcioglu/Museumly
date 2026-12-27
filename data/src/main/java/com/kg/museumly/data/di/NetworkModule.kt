@@ -120,9 +120,14 @@ object NetworkModule
         return buildRetrofit(BuildConfig.API_BASE_URL, client, json).create(RefreshApi::class.java)
     }
 
+    // Plain client: with the active session's token, Bora's account could be deleted instead of Ali's.
     @Provides
     @Singleton
     fun provideDeletionApi(okHttpClient: OkHttpClient, json: Json): DeletionApi {
-        TODO("Account deletion, step 2")
+        // No silent resend: AccountDeletion decides when to try again.
+        val client: OkHttpClient = okHttpClient.newBuilder()
+            .retryOnConnectionFailure(false)
+            .build()
+        return buildRetrofit(BuildConfig.API_BASE_URL, client, json).create(DeletionApi::class.java)
     }
 }
