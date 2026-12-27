@@ -81,8 +81,10 @@ class AccountDeletionImpl @Inject constructor(
     private val librarySync: LibrarySyncExecution,
 ) : AccountDeletion {
 
-    // Two locks: this one keeps deletions apart, the gate in SessionRefresher keeps token refreshes out.
-    // Only one of the three public functions works at a time.
+    // Three locks, always asked for in this order, so two of them can never wait for each other:
+    // 1. this one: only one of the three public functions works at a time.
+    // 2. the sync lock in LibrarySyncExecution: no sync writes while we clean.
+    // 3. the gate in SessionRefresher: no token refresh while we close the session.
     private val lock: Mutex = Mutex()
 
     // Steps: check online, save the row, close the session, send DELETE.
@@ -313,7 +315,11 @@ class AccountDeletionImpl @Inject constructor(
     /** For a CLEANUP_PENDING record. False when something failed: the record stays for a later launch. */
     private suspend fun cleanUp(record: DeletionRecord): Boolean {
         try {
-            cleaner.clean(record.userId, record.photoUrl)
+            // A running sync may still write an answer for this user. Wait for it, then remove everything.
+            librarySync.whileNoSync {
+                cleaner.clean(record.userId, record.photoUrl)
+            }
+            // The sync lock is free again: the record is not sync's business.
             if (record.serverConfirmed) {
                 deletionStore.remove(record.userId)
             } else {
