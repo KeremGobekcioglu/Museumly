@@ -37,7 +37,7 @@ sequenceDiagram
   AuthRepositoryImpl->>ProfileRepositoryImpl: clear(), then save session
   AuthRepositoryImpl->>ProfileRepositoryImpl: refresh()
   ProfileRepositoryImpl->>Backend: GET /me (AuthInterceptor adds Bearer)
-  ProfileRepositoryImpl->>ProfileStore: save(profile)
+  ProfileRepositoryImpl->>ProfileStore: saveIf(profile, still this user?)
   ProfileStore-->>ProfileViewModel: profile flow
   AuthTokenStore-->>ProfileViewModel: isSignedIn (mapped by AuthRepositoryImpl)
 ```
@@ -57,12 +57,12 @@ flowchart LR
   Refresher -->|POST /auth/refresh| New[replaceIf, resend once]
   New --> Store
   Refresher -->|INVALID_REFRESH_TOKEN| Clear[clearIf]
-  Bearer -->|401 USER_NOT_FOUND| Clear
+  Bearer -->|401 USER_NOT_FOUND| Gone[save deletion record] --> Clear
   Clear --> Store
   Store -->|session until refreshExpiresAt| Owner[currentUserId] --> SignedIn[isSignedIn: not guest] --> UI[Profile ticket, sign-in sheet]
 ```
 
-`AuthInterceptor` only adds the token and checks the owner. Only the authenticator and the refresher end a session.
+`AuthInterceptor` only adds the token and checks the owner. Besides sign-out and account deletion, only the authenticator and the refresher end a session.
 A network error, 429 or 5xx during a refresh keeps the session and reaches the caller as an `IOException`.
 
 ### Login session storage
@@ -79,6 +79,29 @@ flowchart LR
 The session is written as a whole; null means signed out. An unreadable file or lost key starts signed out.
 If Keystore still fails after one reset, the key lives in memory only and the session ends with the process.
 Step-by-step guide: [AUTH_SESSION_STORAGE.md](AUTH_SESSION_STORAGE.md).
+
+### Account deletion
+
+Two promises: nothing brings a deleted account's data back, and a started deletion always gets finished.
+
+```mermaid
+flowchart LR
+  Req["AccountDeletion.request"] -->|1 save record, 2 close session| Rec[(account_deletions.json)]
+  Rec -->|DELETE /me| Server
+  Server -->|204 or USER_NOT_FOUND: CLEANUP_PENDING| Rec
+  Else[SessionAuthenticator] -->|deleted on another phone| Rec
+  Start[process start, foreground, sync worker] --> Local[finishLocalWork]
+  Rec --> Local -->|closes the session first| Clean[LocalAccountDataCleaner] --> Data[(Room rows, profile, photo)]
+```
+
+A deletion closes the session first and cleans second, so late work can't bring data back:
+
+- **Taps and `/me`** look at the session again inside their own write (`isFromClosedSession`, `ProfileStore.saveIf`).
+- **A sync** may still write for its owner after an ordinary sign-out, so the cleaning waits for it (`LibrarySyncExecution.whileNoSync`).
+
+Lock order: deletion lock → sync lock → refresh gate. Whoever holds one may only ask for one further right.
+That is why `SessionAuthenticator` only saves a record: a sync may hold its lock while it waits for that request.
+`retryPending` runs once per visit to the foreground, as soon as there is internet. There is no delete button or reminder screen yet.
 
 ### Share history
 
@@ -99,6 +122,11 @@ Same shape as favorites: one Room row per artwork, re-sharing bumps `sharedAt` s
 
 | date | decision | why | alternatives |
 |---|---|---|---|
+| 2026-12-28 | An account's tap or `/me` answer is dropped if its session closed before the write; a guest's tap is kept | It could bring deleted data back; a guest's tap must still reach the account during a sign-in | Check only before the write (race) |
+| 2026-12-28 | Only the cleaning takes the sync lock, not `DELETE /me` | Late sync answers are covered; other users' syncs don't wait for a slow server | Hold the lock during DELETE too |
+| 2026-12-28 | `USER_NOT_FOUND` cleans the phone, a refused refresh does not | A refused refresh also means an ordinary ended login. So a phone opened over an hour after a deletion elsewhere keeps hidden rows | Clean after every refused refresh (loses unsynced edits) |
+| 2026-12-28 | The sync worker calls `finishLocalWork` before and after the sync | WorkManager can start the process without a screen | A start-up flag that sync waits for |
+| 2026-12-28 | One shared `Aead` for the session and deletion files | Two instances could reset each other's key | One key per file |
 | 2026-12-27 | An expired access token is refreshed after a 401, in an OkHttp `Authenticator` (replaces the 2026-11-30 `exp` rule) | The server decides, not the phone's clock; callers notice nothing | Refresh early from `exp` (depends on the clock) |
 | 2026-12-27 | One refresh at a time; waiting requests share its result, failures too | A reused refresh token ends the session | Lock only (each waiting request repeats a failed refresh) |
 | 2026-12-27 | `RefreshApi` has its own client: no bearer, no authenticator, no silent resend | A refused refresh can't trigger another one | Shared Museumly client (dependency cycle) |

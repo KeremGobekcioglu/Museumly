@@ -171,7 +171,7 @@ suspend fun sync(): SyncResult {
 }
 ```
 
-One mutex serializes network runs within this process. Ordinary Room edits never acquire it. A coroutine cancelled while waiting exits without entering the syncer. Leaving the protected block releases the lock even on cancellation.
+One mutex serializes network runs within this process. Ordinary Room edits never acquire it. A coroutine cancelled while waiting exits without entering the syncer. Leaving the protected block releases the lock even on cancellation. Cleaning up a deleted account takes the same mutex through `whileNoSync`, see [Account deletion](ARCHITECTURE.md#account-deletion).
 
 ```mermaid
 sequenceDiagram
