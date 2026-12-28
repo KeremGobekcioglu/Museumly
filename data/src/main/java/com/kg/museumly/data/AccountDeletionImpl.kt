@@ -370,8 +370,10 @@ class AccountDeletionImpl @Inject constructor(
                 }
                 if (record.state == DeletionState.CLEANUP_PENDING) {
                     // The server already gave its final answer. Only the phone is left.
-                    // On failure cleanUp logs it and keeps the record, so the loop goes on.
-                    cleanUp(record)
+                    // Session first, data second. If the session stays open, the record waits for a later launch.
+                    if (closeSessionOfDeletedUser(record)) {
+                        cleanUp(record)
+                    }
                 }
                 // REMINDER: nothing to do, it's only a note for Profile.
             }
@@ -447,7 +449,29 @@ class AccountDeletionImpl @Inject constructor(
             Log.w(TAG, "Leftover session not closed: ${e.javaClass.simpleName}")
         }
     }
-
+    /** False when the session could not be closed. Then don't clean yet: new taps could still be saved. */
+    private suspend fun closeSessionOfDeletedUser(record: DeletionRecord): Boolean {
+        // Not confirmed: the account may still exist, and Ali may have signed in again.
+        if (!record.serverConfirmed) {
+            return true
+        }
+        try {
+            // Off the main thread, and never during a token refresh.
+            withContext(Dispatchers.IO) {
+                refresher.whileNoRefresh {
+                    val session: AuthSession? = tokenStore.session.first()
+                    // Bora's session stays.
+                    if (session != null && session.userId == record.userId) {
+                        tokenStore.clearIf(session.accessToken)
+                    }
+                }
+            }
+            return true
+        } catch (e: IOException) {
+            Log.w(TAG, "Session of a deleted user not closed: ${e.javaClass.simpleName}")
+            return false
+        }
+    }
     /** The active session, but only if it still uses the tokens saved in this user's record. */
     private suspend fun findLeftoverSession(userId: String): AuthSession? {
         val session: AuthSession? = tokenStore.session.first()

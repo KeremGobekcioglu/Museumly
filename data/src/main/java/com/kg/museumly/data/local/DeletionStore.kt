@@ -215,8 +215,33 @@ private class DeletionStore(
         }
     }
 
+    // writes "this account is gone, clean the phone". It leaves a running deletion alone,
+    // because that one works under its own lock.
     override suspend fun addAlreadyDeleted(session: AuthSession, email: String?, photoUrl: String?) {
-        TODO("Account deletion, step 3")
+        // The server already gave its final answer, so no tokens are needed.
+        val added = StoredDeletion(
+            userId = session.userId,
+            googleSub = session.googleSub,
+            email = email,
+            photoUrl = photoUrl,
+            state = DeletionState.CLEANUP_PENDING,
+            serverConfirmed = true,
+            retryNotBeforeMillis = null,
+            credentials = null,
+        )
+
+        dataStore.updateData { current: List<StoredDeletion> ->
+            for (item: StoredDeletion in current) {
+                // A deletion of this account is already running. It works on this row, so don't touch it.
+                if (item.userId == session.userId && item.state != DeletionState.REMINDER) {
+                    return@updateData current
+                }
+            }
+            // No row, or only a REMINDER: now we know the account is gone, so replace it.
+            val next: MutableList<StoredDeletion> = without(current, session.userId)
+            next.add(added)
+            return@updateData next
+        }
     }
 
     override suspend fun credentials(userId: String): DeletionCredentials? {
