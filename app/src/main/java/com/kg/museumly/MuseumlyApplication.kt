@@ -38,6 +38,9 @@ class Museumly : Application(), SingletonImageLoader.Factory, Configuration.Prov
     override fun onCreate() {
         super.onCreate()
         applicationScope.launch {
+            // First close a session that a killed app left open for a deleted account.
+            // Otherwise guest rows could move into that account and be deleted with it.
+            accountDeletion.finishLocalWork()
             guestTransfer.observeSignIns()
         }
         ProcessLifecycleOwner.get().lifecycle.addObserver(

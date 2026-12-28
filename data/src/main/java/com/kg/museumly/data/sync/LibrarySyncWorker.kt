@@ -21,12 +21,16 @@ class LibrarySyncWorker @AssistedInject constructor(
         if (BuildConfig.DEBUG) {
             Log.d("LibrarySyncWorker", "Starting sync, attempt=$runAttemptCount")
         }
-        val result = execution.sync()
+        // Android can start this worker without any screen, so it can't count on the app having cleaned.
+        accountDeletion.finishLocalWork()
+        val result: SyncResult = execution.sync()
+        // If the server just told this sync "this user does not exist", a cleanup record is saved now.
+        // The sync is over, so clean the phone.
+        accountDeletion.finishLocalWork()
         if (BuildConfig.DEBUG) {
             Log.d("LibrarySyncWorker", "Sync result=$result")
         }
-        return when(result)
-        {
+        return when (result) {
             SyncResult.SUCCESS -> Result.success()
             SyncResult.RETRY -> Result.retry()
             SyncResult.FAILURE -> Result.failure()
