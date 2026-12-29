@@ -90,6 +90,7 @@
     <string name="deletion_sign_in">Sign in with this account</string>
     <string name="deletion_web">Request deletion on the web</string>
     <string name="deletion_dismiss">Dismiss</string>
+    <string name="deletion_page_url" translatable="false">https://keremgobekcioglu.com/museumly/delete-account</string>
 
     <!-- Sign-in screen -->
     <string name="finish_deletion_title">Finish deleting this account?</string>

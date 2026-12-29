@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kg.museumly.presentation.R
 import com.kg.museumly.presentation.feature.auth.components.AuthActions
+import com.kg.museumly.presentation.feature.auth.components.AuthDeletionSheet
 import com.kg.museumly.presentation.ui.theme.LibreCaslon
 
 @Composable
@@ -43,7 +44,11 @@ fun AuthScreen(
     state: AuthUiState,
     onGoogleLogin: () -> Unit,
     onNotNow: () -> Unit,
-
+    onFinishDeletion: () -> Unit,
+    onJustSignIn: () -> Unit,
+    onStillDeletingClosed: () -> Unit,
+    onWorkingSheetClosed: () -> Unit,
+    onDeletionResultClosed: () -> Unit,
 )
 {
     Column(
@@ -76,6 +81,14 @@ fun AuthScreen(
                 .padding(start = 32.dp, end = 32.dp, top = 8.dp)
         )
     }
+    AuthDeletionSheet(
+        state = state,
+        onFinishDeletion = onFinishDeletion,
+        onJustSignIn = onJustSignIn,
+        onStillDeletingClosed = onStillDeletingClosed,
+        onWorkingSheetClosed = onWorkingSheetClosed,
+        onDeletionResultClosed = onDeletionResultClosed,
+    )
 }
 
 @Composable

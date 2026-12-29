@@ -267,7 +267,12 @@ private fun MuseumlyNavHost(onboardingDone: Boolean, onShare: (Artwork, String) 
                         }
                     }
                 },
-                onNotNow = closeAuth
+                onNotNow = closeAuth,
+                onFinishDeletion = viewmodel::onFinishDeletion,
+                onJustSignIn = viewmodel::onJustSignIn,
+                onStillDeletingClosed = viewmodel::onStillDeletingClosed,
+                onWorkingSheetClosed = viewmodel::onWorkingSheetClosed,
+                onDeletionResultClosed = viewmodel::onDeletionResultClosed,
             )
         }
     }

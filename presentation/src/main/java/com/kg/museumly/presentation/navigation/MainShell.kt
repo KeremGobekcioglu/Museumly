@@ -1,5 +1,6 @@
 package com.kg.museumly.presentation.navigation
 
+import android.util.Log
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,6 +14,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -26,6 +30,7 @@ import androidx.navigation.compose.rememberNavController
 import com.kg.museumly.domain.model.Artwork
 import com.kg.museumly.domain.model.Era
 import com.kg.museumly.domain.model.Section
+import com.kg.museumly.presentation.R
 import com.kg.museumly.presentation.feature.eras.ErasEffect
 import com.kg.museumly.presentation.feature.eras.ErasScreen
 import com.kg.museumly.presentation.feature.eras.ErasUiState
@@ -123,13 +128,15 @@ fun MainShell(
             {
                 val viewmodel: ProfileViewModel = hiltViewModel()
                 val state: ProfileUiState by viewmodel.state.collectAsStateWithLifecycle()
+                val uriHandler: UriHandler = LocalUriHandler.current
+                val deletionPageUrl: String = stringResource(R.string.deletion_page_url)
                 LaunchedEffect(Unit) {
                     viewmodel.effects.collect { effect: ProfileEffect ->
                         when (effect) {
                             ProfileEffect.OpenSignIn -> onOpenAuth()
                             ProfileEffect.OpenFavorites -> onOpenFavorites()
                             ProfileEffect.OpenShared -> onOpenShared()
-                            ProfileEffect.OpenDeletionPage -> {}
+                            ProfileEffect.OpenDeletionPage -> openWebPage(uriHandler, deletionPageUrl)
                         }
                     }
                 }
@@ -139,5 +146,14 @@ fun MainShell(
                 )
             }
         }
+    }
+}
+
+private fun openWebPage(uriHandler: UriHandler, url: String) {
+    try {
+        uriHandler.openUri(url)
+    } catch (e: IllegalArgumentException) {
+        // UriHandler throws this when the phone has no browser.
+        Log.w("MainShell", "No app can open $url", e)
     }
 }
