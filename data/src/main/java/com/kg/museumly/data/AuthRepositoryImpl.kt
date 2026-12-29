@@ -27,6 +27,7 @@ import kotlinx.serialization.SerializationException
 import retrofit2.HttpException
 import retrofit2.Response
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 
 
@@ -41,6 +42,10 @@ class AuthRepositoryImpl @Inject constructor(
     private val accountDeletion: AccountDeletion,
 ) : AuthRepository
 {
+    // A login that waits for the answer to ASK_TO_FINISH. Only in memory: it was never opened.
+    // Atomic, so that only one of the two answers can take it out.
+    private val waitingLogin: AtomicReference<AuthSession?> = AtomicReference(null)
+
     /**
      * Signed in means local data has an owner, so this can never disagree with currentUserId().
      * - save(session) emits true, even once its access token has expired.
@@ -51,46 +56,92 @@ class AuthRepositoryImpl @Inject constructor(
         return@map userId != GUEST_USER_ID
     }
 
-    override val signedInUserId: Flow<String?>
-        get() {
-            TODO("Account deletion, step 4")
+    override val signedInUserId: Flow<String?> = authTokenStore.currentUserId().map { userId: String ->
+        if (userId == GUEST_USER_ID) {
+            return@map null
         }
+        return@map userId
+    }
 
     override suspend fun finishDeletion(): DeletionResult {
-        TODO("Account deletion, step 4")
+        // Taken out before anything else, so it works only once, also when we turn out to be offline.
+        val session: AuthSession = waitingLogin.getAndSet(null) ?: return DeletionResult.NEEDS_SIGN_IN
+        return accountDeletion.requestWith(session)
     }
 
     override suspend fun signInAnyway(): LoginResult {
-        TODO("Account deletion, step 4")
+        val session: AuthSession = waitingLogin.getAndSet(null) ?: return LoginResult.FAILED
+        // Not through guardLogin: the reminder is still there, so it would only ask again.
+        if (!openSession(session)) {
+            return LoginResult.FAILED
+        }
+        return finishLogin()
     }
 
     override suspend fun loginWithGoogle(idToken: String): LoginResult {
+        // First step: from now on nobody may answer the question of an older login.
+        waitingLogin.set(null)
+        var answered: AuthSession? = null
+        val result: LoginResult = accountDeletion.guardLogin(
+            login = {
+                answered = askServer(idToken)
+                return@guardLogin answered
+            },
+            open = { session: AuthSession ->
+                return@guardLogin openSession(session)
+            },
+        )
+        // From here on the deletion lock is free again. retryPending needs it, and /me may take long.
+        if (result == LoginResult.ASK_TO_FINISH) {
+            waitingLogin.set(answered)
+        }
+        if (result == LoginResult.STILL_DELETING) {
+            // The user is waiting for this deletion right now, so don't leave it for the next visit.
+            accountDeletion.retryPending()
+        }
+        if (result == LoginResult.SIGNED_IN) {
+            return finishLogin()
+        }
+        return result
+    }
+
+    /** Asks the server only, saves nothing. Null when there is no usable answer. */
+    private suspend fun askServer(idToken: String): AuthSession? {
         val response : LoginResponse = try {
             museumlyApi.loginWithGoogle(GoogleLoginRequest(idToken))
         } catch (e: HttpException) {
             Log.e(TAG, "Backend rejected login: ${e.code()}")
-            return LoginResult.FAILED
+            return null
         } catch (e: IOException) {
-            Log.e(TAG, "Network error during login", e)
-            return LoginResult.FAILED
+            Log.e(TAG, "Network error during login: ${e.javaClass.simpleName}")
+            return null
         } catch (e: SerializationException) {
             // Class name only: the message can quote the response, tokens included.
             Log.e(TAG, "Unreadable login response: ${e.javaClass.simpleName}")
-            return LoginResult.FAILED
+            return null
         }
         val session: AuthSession? = response.toAuthSession()
         if (session == null) {
             Log.e(TAG, "Login response has unusable values")
-            return LoginResult.FAILED
         }
-        // Drop the previous account's cached profile before the new token is live.
-        profileRepository.clear()
+        return session
+    }
+
+    /** From here on the user is signed in. False when the phone could not save it. */
+    private suspend fun openSession(session: AuthSession): Boolean {
         try {
+            // Drop the previous account's cached profile before the new token is live.
+            profileRepository.clear()
             authTokenStore.save(session)
         } catch (e: IOException) {
             Log.e(TAG, "Could not save the session: ${e.javaClass.simpleName}")
-            return LoginResult.FAILED
+            return false
         }
+        return true
+    }
+
+    /** What every sign-in does after its session was opened. */
+    private suspend fun finishLogin(): LoginResult {
         // The backend updates name/photo on every sign-in, so fetch now.
         val refreshed: ApiResult<UserProfile> = profileRepository.refresh()
         // Rejected won't fix itself, so don't stay half signed in. Failed keeps the good token.

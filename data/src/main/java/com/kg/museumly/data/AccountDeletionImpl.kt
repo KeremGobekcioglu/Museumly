@@ -84,7 +84,8 @@ class AccountDeletionImpl @Inject constructor(
 ) : AccountDeletion {
 
     // Three locks, always asked for in this order, so two of them can never wait for each other:
-    // 1. this one: only one of the three public functions works at a time.
+    // 1. this one: only one request, retry, cleanup or login works at a time.
+    //    A Mutex can't be taken twice: a function that holds it must not call another one that takes it.
     // 2. the sync lock in LibrarySyncExecution: no sync writes while we clean.
     // 3. the gate in SessionRefresher: no token refresh while we close the session.
     private val lock: Mutex = Mutex()
@@ -102,11 +103,125 @@ class AccountDeletionImpl @Inject constructor(
         login: suspend () -> AuthSession?,
         open: suspend (AuthSession) -> Boolean,
     ): LoginResult {
-        TODO("Account deletion, step 4")
+        // Also around the server call: a DELETE between the server's answer and the save
+        // would open a session for an account that is already gone.
+        return lock.withLock {
+            // Nothing was changed before this line. When login throws, withLock still gives the lock back.
+            val session: AuthSession = login() ?: return@withLock LoginResult.FAILED
+            // Compared before it is opened: guest rows move into the account as soon as the session is saved.
+            val problem: LoginResult? = findProblem(session)
+            if (problem != null) {
+                return@withLock problem
+            }
+            if (open(session)) {
+                return@withLock LoginResult.SIGNED_IN
+            }
+            return@withLock LoginResult.FAILED
+        }
     }
 
+    /**
+     * Compares a login with the records of the same Google account and finishes what can be finished.
+     * Null means nothing is in the way. Call only while holding [lock].
+     */
+    private suspend fun findProblem(session: AuthSession): LoginResult? {
+        // Each step reads the records again, because the step before it changes them.
+        // Unreadable is not the same as empty: this account may be one that is being deleted.
+        val before: List<DeletionRecord> = readRecordsOrNull() ?: return LoginResult.FAILED
+        markReplacedAccounts(before, session)
+
+        val marked: List<DeletionRecord> = readRecordsOrNull() ?: return LoginResult.FAILED
+        val accountIsGone: Boolean = cleanAccountsOf(marked, session)
+        if (accountIsGone) {
+            // The server deleted this very account, so its login answer is out of date.
+            // The record can be gone by now, that's why this is not decided by the last read below.
+            return LoginResult.FAILED
+        }
+
+        val left: List<DeletionRecord> = readRecordsOrNull() ?: return LoginResult.FAILED
+        for (record: DeletionRecord in left) {
+            if (record.userId == session.userId) {
+                return when (record.state) {
+                    DeletionState.REMINDER -> LoginResult.ASK_TO_FINISH
+                    DeletionState.DELETION_PENDING -> LoginResult.STILL_DELETING
+                    // The cleaning failed just now. Opening the account would mix new data with the old.
+                    DeletionState.CLEANUP_PENDING -> LoginResult.FAILED
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * The server keeps one account per Google account. A new user id for the same Google account
+     * therefore proves that the old account is gone, whatever its record says.
+     */
+    private suspend fun markReplacedAccounts(records: List<DeletionRecord>, session: AuthSession) {
+        for (record: DeletionRecord in records) {
+            if (record.googleSub == session.googleSub && record.userId != session.userId) {
+                try {
+                    deletionStore.markCleanup(record.userId, serverConfirmed = true)
+                } catch (e: IOException) {
+                    // The old record stays for the next visit. It must not block the new account.
+                    Log.w(TAG, "Replaced account not marked: ${e.javaClass.simpleName}")
+                }
+            }
+        }
+    }
+
+    /**
+     * Cleans what is ready to be cleaned for this Google account. Other Google accounts are not touched.
+     * True when the server already confirmed that the account of this very login is deleted.
+     */
+    private suspend fun cleanAccountsOf(records: List<DeletionRecord>, session: AuthSession): Boolean {
+        var accountIsGone = false
+        for (record: DeletionRecord in records) {
+            if (record.googleSub == session.googleSub && record.state == DeletionState.CLEANUP_PENDING) {
+                if (record.userId == session.userId && record.serverConfirmed) {
+                    accountIsGone = true
+                }
+                // A failure only leaves the record there: the caller reads them again.
+                finishCleanup(record)
+            }
+        }
+        return accountIsGone
+    }
+
+    // Like request, but there is no session to close: this login was never opened.
+    // Whoever is signed in right now, Bora or a guest, must not notice anything.
     override suspend fun requestWith(session: AuthSession): DeletionResult {
-        TODO("Account deletion, step 4")
+        if (!networkMonitor.isOnline.value) {
+            return DeletionResult.OFFLINE
+        }
+        // The user confirmed, so leaving the screen must not stop this.
+        return withContext(NonCancellable) {
+            lock.withLock {
+                // Saved first, so a killed app still knows about it. Not saved means nothing is sent.
+                if (!saveLoginToRecord(session)) {
+                    return@withLock DeletionResult.NOT_SAVED
+                }
+                return@withLock attempt(session.userId, quickRepeats = true)
+            }
+        }
+    }
+
+    /** Replaces the reminder with a new record that has this login's tokens. False when that failed. */
+    private suspend fun saveLoginToRecord(session: AuthSession): Boolean {
+        try {
+            var email: String? = null
+            for (record: DeletionRecord in deletionStore.records.first()) {
+                if (record.userId == session.userId) {
+                    // Not from the cached profile: that one belongs to whoever is signed in now.
+                    email = record.email
+                }
+            }
+            // No photo: it was removed when the reminder was written.
+            deletionStore.add(session, email, photoUrl = null)
+            return true
+        } catch (e: IOException) {
+            Log.w(TAG, "Deletion not saved: ${e.javaClass.simpleName}")
+            return false
+        }
     }
 
     // Steps: check online, save the row, close the session, send DELETE.
@@ -334,6 +449,17 @@ class AccountDeletionImpl @Inject constructor(
         return DeletionResult.UNCONFIRMED
     }
 
+    /**
+     * For a CLEANUP_PENDING record: the server already gave its final answer, only the phone is left.
+     * Call only while holding [lock]. Used at every start and by a login.
+     */
+    private suspend fun finishCleanup(record: DeletionRecord) {
+        // Session first, data second. If the session stays open, the record waits for a later launch.
+        if (closeSessionOfDeletedUser(record)) {
+            cleanUp(record)
+        }
+    }
+
     /** For a CLEANUP_PENDING record. False when something failed: the record stays for a later launch. */
     private suspend fun cleanUp(record: DeletionRecord): Boolean {
         try {
@@ -391,11 +517,7 @@ class AccountDeletionImpl @Inject constructor(
                     closeLeftoverSession(record.userId)
                 }
                 if (record.state == DeletionState.CLEANUP_PENDING) {
-                    // The server already gave its final answer. Only the phone is left.
-                    // Session first, data second. If the session stays open, the record waits for a later launch.
-                    if (closeSessionOfDeletedUser(record)) {
-                        cleanUp(record)
-                    }
+                    finishCleanup(record)
                 }
                 // REMINDER: nothing to do, it's only a note for Profile.
             }
@@ -423,12 +545,17 @@ class AccountDeletionImpl @Inject constructor(
 
     /** All records, or an empty list when the file can't be read right now. */
     private suspend fun readRecords(): List<DeletionRecord> {
+        // Nothing is lost: the file is still there for the next launch.
+        return readRecordsOrNull() ?: emptyList()
+    }
+
+    /** Null when the file can't be read right now. For callers that must not mistake that for "no records". */
+    private suspend fun readRecordsOrNull(): List<DeletionRecord>? {
         try {
             return deletionStore.records.first()
         } catch (e: IOException) {
-            // Nothing is lost: the file is still there for the next launch.
             Log.w(TAG, "Records not readable: ${e.javaClass.simpleName}")
-            return emptyList()
+            return null
         }
     }
 
