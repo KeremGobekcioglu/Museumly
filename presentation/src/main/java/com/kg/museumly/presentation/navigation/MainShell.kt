@@ -129,6 +129,7 @@ fun MainShell(
                             ProfileEffect.OpenSignIn -> onOpenAuth()
                             ProfileEffect.OpenFavorites -> onOpenFavorites()
                             ProfileEffect.OpenShared -> onOpenShared()
+                            ProfileEffect.OpenDeletionPage -> {}
                         }
                     }
                 }

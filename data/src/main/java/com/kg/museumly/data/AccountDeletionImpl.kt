@@ -9,12 +9,14 @@ import com.kg.museumly.domain.AuthTokenStoreInterface
 import com.kg.museumly.domain.DeletionResult
 import com.kg.museumly.domain.DeletionStoreInterface
 import com.kg.museumly.domain.LocalAccountDataCleaner
+import com.kg.museumly.domain.LoginResult
 import com.kg.museumly.domain.NetworkMonitor
 import com.kg.museumly.domain.ProfileStoreInterface
 import com.kg.museumly.domain.model.AuthSession
 import com.kg.museumly.domain.model.UserProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -86,6 +88,26 @@ class AccountDeletionImpl @Inject constructor(
     // 2. the sync lock in LibrarySyncExecution: no sync writes while we clean.
     // 3. the gate in SessionRefresher: no token refresh while we close the session.
     private val lock: Mutex = Mutex()
+
+    override val notices: Flow<List<DeletionRecord>>
+        get() {
+            TODO("Account deletion, step 4")
+        }
+
+    override suspend fun dismissReminder(userId: String) {
+        TODO("Account deletion, step 4")
+    }
+
+    override suspend fun guardLogin(
+        login: suspend () -> AuthSession?,
+        open: suspend (AuthSession) -> Boolean,
+    ): LoginResult {
+        TODO("Account deletion, step 4")
+    }
+
+    override suspend fun requestWith(session: AuthSession): DeletionResult {
+        TODO("Account deletion, step 4")
+    }
 
     // Steps: check online, save the row, close the session, send DELETE.
     override suspend fun request(userId: String): DeletionResult {

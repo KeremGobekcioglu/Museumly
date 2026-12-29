@@ -332,6 +332,10 @@ private class DeletionStore(
         }
     }
 
+    override suspend fun removeReminder(userId: String) {
+        TODO("Account deletion, step 4")
+    }
+
     /** On the IO thread, because the Keystore can be slow. */
     private suspend fun encrypt(userId: String, credentials: DeletionCredentials): String {
         return withContext(Dispatchers.IO) { cipher.encrypt(userId, credentials) }

@@ -6,6 +6,7 @@ import com.kg.museumly.data.remote.museumly.LogoutRequest
 import com.kg.museumly.data.remote.museumly.MuseumlyApi
 import com.kg.museumly.domain.ApiResult
 import com.kg.museumly.domain.AuthTokenStoreInterface
+import com.kg.museumly.domain.LoginResult
 import com.kg.museumly.domain.ProfileRepository
 import com.kg.museumly.domain.model.AuthSession
 import com.kg.museumly.domain.model.UserProfile
@@ -35,6 +36,7 @@ import org.junit.Test
 import java.io.IOException
 import java.time.Instant
 import java.util.Base64
+import com.kg.museumly.data.testutil.FakeAccountDeletion
 import com.kg.museumly.data.testutil.RecordingLibrarySyncScheduler
 import com.kg.museumly.data.testutil.sessionFor
 import org.junit.Assert.assertEquals
@@ -53,6 +55,7 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 class AuthRepositoryImplTest {
 
     private val scheduler = RecordingLibrarySyncScheduler()
+    private val accountDeletion = FakeAccountDeletion()
     private class FakeTokenStore(stored: AuthSession?) : AuthTokenStoreInterface {
         val state: MutableStateFlow<AuthSession?> = MutableStateFlow(stored)
         override val session: Flow<AuthSession?> = state
@@ -96,7 +99,9 @@ class AuthRepositoryImplTest {
     }
 
     private fun repoWith(stored: AuthSession?): AuthRepositoryImpl {
-        return AuthRepositoryImpl(mockk<MuseumlyApi>(), FakeTokenStore(stored), mockk<ProfileRepository>(), scheduler)
+        return AuthRepositoryImpl(
+            mockk<MuseumlyApi>(), FakeTokenStore(stored), mockk<ProfileRepository>(), scheduler, accountDeletion
+        )
     }
 
     private fun loginRepo(store: FakeTokenStore, me: ApiResult<UserProfile>): AuthRepositoryImpl {
@@ -108,7 +113,7 @@ class AuthRepositoryImplTest {
             coEvery { clear() } just Runs
             coEvery { refresh() } returns me
         }
-        return AuthRepositoryImpl(api, store, profiles, scheduler)
+        return AuthRepositoryImpl(api, store, profiles, scheduler, accountDeletion)
     }
 
     @Test
@@ -122,7 +127,7 @@ class AuthRepositoryImplTest {
 
         val signedIn = repository.loginWithGoogle("id")
 
-        assertFalse(signedIn)
+        assertEquals(LoginResult.FAILED, signedIn)
         assertNull(store.state.value)
         assertEquals(0, scheduler.nowRequests)
         assertEquals(0, scheduler.afterChangeRequests)
@@ -136,7 +141,7 @@ class AuthRepositoryImplTest {
 
         val signedIn = repository.loginWithGoogle("id")
 
-        assertTrue(signedIn)
+        assertEquals(LoginResult.SIGNED_IN, signedIn)
         assertTrue(repository.isSignedIn.first())
         assertEquals(1, scheduler.nowRequests)
         assertEquals(0, scheduler.afterChangeRequests)
@@ -163,9 +168,10 @@ class AuthRepositoryImplTest {
             for (body: String in bodies) {
                 server.enqueue(MockResponse().setBody(body))
                 val store = FakeTokenStore(null)
-                val repository = AuthRepositoryImpl(api, store, mockk<ProfileRepository>(), scheduler)
+                val repository =
+                    AuthRepositoryImpl(api, store, mockk<ProfileRepository>(), scheduler, accountDeletion)
 
-                assertFalse(body, repository.loginWithGoogle("id"))
+                assertEquals(body, LoginResult.FAILED, repository.loginWithGoogle("id"))
                 assertNull(body, store.state.value)
             }
         } finally {
@@ -213,7 +219,7 @@ class AuthRepositoryImplTest {
 
         val signedIn = repository.loginWithGoogle("id")
 
-        assertTrue(signedIn)
+        assertEquals(LoginResult.SIGNED_IN, signedIn)
         assertEquals(1, scheduler.nowRequests)
         assertEquals(0, scheduler.afterChangeRequests)
     }
@@ -232,12 +238,13 @@ class AuthRepositoryImplTest {
             api,
             store,
             mockk<ProfileRepository>(),
-            scheduler
+            scheduler,
+            accountDeletion,
         )
 
         val signedIn = repository.loginWithGoogle("id")
 
-        assertFalse(signedIn)
+        assertEquals(LoginResult.FAILED, signedIn)
         assertNull(store.state.value)
         assertEquals(0, scheduler.nowRequests)
         assertEquals(0, scheduler.afterChangeRequests)
@@ -245,7 +252,7 @@ class AuthRepositoryImplTest {
 
     private fun signOutRepo(store: FakeTokenStore, api: MuseumlyApi): AuthRepositoryImpl {
         val profiles: ProfileRepository = mockk { coEvery { clear() } just Runs }
-        return AuthRepositoryImpl(api, store, profiles, scheduler)
+        return AuthRepositoryImpl(api, store, profiles, scheduler, accountDeletion)
     }
 
     @Test

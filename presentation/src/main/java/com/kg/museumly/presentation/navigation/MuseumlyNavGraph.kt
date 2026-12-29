@@ -247,6 +247,9 @@ private fun MuseumlyNavHost(onboardingDone: Boolean, onShare: (Artwork, String) 
                         AuthEffect.SignedIn -> {
                             closeAuth()
                         }
+                        AuthEffect.Close -> {
+                            closeAuth()
+                        }
                     }
                 }
             }

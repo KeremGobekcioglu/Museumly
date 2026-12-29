@@ -1,6 +1,7 @@
 package com.kg.museumly.data
 
 import android.database.sqlite.SQLiteException
+import app.cash.turbine.test
 import com.kg.museumly.data.di.NetworkModule
 import com.kg.museumly.data.local.tokenWithPayload
 import com.kg.museumly.data.remote.museumly.DeletionApi
@@ -19,12 +20,16 @@ import com.kg.museumly.data.testutil.FakeRefreshApi
 import com.kg.museumly.data.testutil.FakeTokenStore
 import com.kg.museumly.data.testutil.MovableClock
 import com.kg.museumly.data.testutil.StoreWrite
+import com.kg.museumly.data.testutil.UnreadableDeletionStore
+import com.kg.museumly.data.testutil.awaitDuring
 import com.kg.museumly.data.testutil.credentialsOf
 import com.kg.museumly.data.testutil.errorAnswer
 import com.kg.museumly.data.testutil.photoOf
 import com.kg.museumly.data.testutil.profileFor
 import com.kg.museumly.data.testutil.sessionFor
 import com.kg.museumly.domain.DeletionResult
+import com.kg.museumly.domain.DeletionStoreInterface
+import com.kg.museumly.domain.LoginResult
 import com.kg.museumly.domain.model.AuthSession
 import com.kg.museumly.domain.model.DeletionCredentials
 import com.kg.museumly.domain.model.DeletionRecord
@@ -33,12 +38,16 @@ import com.kg.museumly.domain.model.UserProfile
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -110,9 +119,13 @@ class AccountDeletionImplTest {
             tokens.session.value = session
         }
 
-        fun deletionWith(refresh: RefreshApi, delete: DeletionApi): AccountDeletionImpl {
+        fun deletionWith(
+            refresh: RefreshApi,
+            delete: DeletionApi,
+            deletionStore: DeletionStoreInterface = store,
+        ): AccountDeletionImpl {
             return AccountDeletionImpl(
-                deletionStore = store,
+                deletionStore = deletionStore,
                 tokenStore = tokens,
                 profileStore = profiles,
                 refresher = refresher,
@@ -1136,5 +1149,524 @@ class AccountDeletionImplTest {
         phone.deletion.finishLocalWork()
         assertNull(phone.tokens.session.value)
         assertNull(phone.store.record("alice"))
+    }
+
+    // --- A login meets a record ---
+
+    /** Alice signs in again and gets her old account. */
+    private val aliceAgain: AuthSession = alice.copy(accessToken = newToken, refreshToken = "R2")
+
+    /** Alice signs in again, but her old account is gone: same Google account, new user id. */
+    private val newAlice: AuthSession = sessionFor("alice2").copy(googleSub = alice.googleSub)
+
+    /** One login like the real one: the server answers with this session, then it is saved. */
+    private suspend fun loginAs(phone: Phone, session: AuthSession?, opens: Boolean = true): LoginResult {
+        return phone.deletion.guardLogin(
+            login = {
+                phone.events.add("login sent")
+                session
+            },
+            open = { opened: AuthSession ->
+                phone.events.add("opened ${opened.userId}")
+                if (opens) {
+                    phone.tokens.session.value = opened
+                }
+                opens
+            },
+        )
+    }
+
+    /**
+     * For tests that would hang when a lock is never given back.
+     * Work goes into the given scope: a NonCancellable deadlock can't be cancelled, only left behind.
+     */
+    private fun bounded(block: suspend (background: CoroutineScope) -> Unit) {
+        val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            runBlocking {
+                withTimeout(20_000) { block(background) }
+            }
+        } finally {
+            background.cancel()
+        }
+    }
+
+    // K1
+    @Test
+    fun login_withoutARecordOfThatGoogleAccount_isOpened() = runTest {
+        val empty = Phone(session = null)
+        assertEquals(LoginResult.SIGNED_IN, loginAs(empty, alice))
+        assertEquals(listOf("login sent", "opened alice"), empty.events)
+        assertEquals(alice, empty.tokens.session.value)
+
+        val others = Phone(session = null)
+        others.store.seed(bora)
+        others.store.seed(sessionFor("cem"), DeletionState.REMINDER)
+        others.store.seed(sessionFor("deniz"), DeletionState.CLEANUP_PENDING, serverConfirmed = true)
+        val before: List<DeletionRecord> = others.store.records.value
+
+        assertEquals(LoginResult.SIGNED_IN, loginAs(others, alice))
+
+        assertEquals(listOf("login sent", "opened alice"), others.events)
+        assertEquals(alice, others.tokens.session.value)
+        assertEquals(before, others.store.records.value)
+        assertEquals(credentialsOf(bora), others.store.savedCredentials["bora"])
+        assertEquals(emptyList<String>(), others.cleaner.requested)
+        others.assertNothingSent()
+    }
+
+    // K1
+    @Test
+    fun login_thatCannotBeSaved_fails() = runTest {
+        val phone = Phone(session = null)
+        phone.store.seed(bora, DeletionState.REMINDER)
+        val before: List<DeletionRecord> = phone.store.records.value
+
+        assertEquals(LoginResult.FAILED, loginAs(phone, alice, opens = false))
+
+        assertEquals(before, phone.store.records.value)
+    }
+
+    // K2
+    @Test
+    fun login_withANewUserId_cleansTheOldOneBeforeOpening() = runTest {
+        val cases: List<Pair<DeletionState, Boolean>> = listOf(
+            DeletionState.DELETION_PENDING to false,
+            DeletionState.REMINDER to false,
+            DeletionState.CLEANUP_PENDING to false,
+            DeletionState.CLEANUP_PENDING to true,
+        )
+        for ((state: DeletionState, confirmed: Boolean) in cases) {
+            val name = "$state confirmed=$confirmed"
+            val phone = Phone(session = null, profile = null)
+            phone.store.seed(alice, state, confirmed)
+
+            assertEquals(name, LoginResult.SIGNED_IN, loginAs(phone, newAlice))
+
+            val steps: List<String> = listOf("cleaned alice", "record removed alice", "opened alice2")
+            assertEquals(name, steps, phone.events.filter { it in steps })
+            assertFalse(name, phone.events.contains("reminder saved alice"))
+            assertEquals(name, emptyList<DeletionRecord>(), phone.store.records.value)
+            // Never the new id: that would delete the account she just signed in to.
+            assertEquals(name, listOf("alice"), phone.cleaner.requested)
+            assertEquals(name, newAlice, phone.tokens.session.value)
+            phone.assertNothingSent(name)
+        }
+    }
+
+    // K2
+    @Test
+    fun login_withANewUserId_worksWhenTheOldOneCannotBeCleaned() = runTest {
+        val failures: Map<String, (Phone) -> Unit> = mapOf(
+            "mark" to { phone: Phone ->
+                phone.store.failWhen = { write: StoreWrite, _: String -> write == StoreWrite.CLEANUP }
+            },
+            "clean, disk full" to { phone: Phone -> phone.cleaner.failures["alice"] = IOException("disk full") },
+            "clean, database locked" to { phone: Phone -> phone.cleaner.failures["alice"] = SQLiteException("locked") },
+            "remove" to { phone: Phone ->
+                phone.store.failWhen = { write: StoreWrite, _: String -> write == StoreWrite.REMOVE }
+            },
+        )
+        for ((name: String, breakIt: (Phone) -> Unit) in failures) {
+            val phone = Phone(session = null, profile = null)
+            phone.store.seed(alice)
+            breakIt(phone)
+
+            assertEquals(name, LoginResult.SIGNED_IN, loginAs(phone, newAlice))
+
+            assertEquals(name, newAlice, phone.tokens.session.value)
+            phone.assertNothingSent(name)
+            // Not cleaned and no record: then her old rows would stay on the phone for good.
+            assertTrue(name, phone.events.contains("cleaned alice") || phone.store.record("alice") != null)
+
+            // The next visit finishes it and leaves the new account alone.
+            phone.store.failWhen = { _: StoreWrite, _: String -> false }
+            phone.cleaner.failures.clear()
+            phone.deletionApi.answer = { userNotFound() }
+            phone.deletion.finishLocalWork()
+            phone.deletion.retryPending()
+            assertNull(name, phone.store.record("alice"))
+            assertEquals(name, setOf("alice"), phone.cleaner.requested.toSet())
+            assertEquals(name, newAlice, phone.tokens.session.value)
+        }
+    }
+
+    // K3
+    @Test
+    fun login_withAReminder_asksAndOpensNothing() = runTest {
+        for (current: AuthSession? in listOf(null, bora)) {
+            val phone = Phone(session = current)
+            phone.store.seed(alice, DeletionState.REMINDER)
+            val before: DeletionRecord? = phone.store.record("alice")
+
+            assertEquals(LoginResult.ASK_TO_FINISH, loginAs(phone, aliceAgain))
+
+            assertEquals(listOf("login sent"), phone.events)
+            assertEquals(before, phone.store.record("alice"))
+            assertEquals(current, phone.tokens.session.value)
+            phone.assertNothingSent()
+        }
+    }
+
+    // K6
+    @Test
+    fun login_whileTheDeletionIsPending_isRefusedAndKeepsTheRecordsTokens() = runTest {
+        val phone = Phone(session = null)
+        phone.store.seed(alice)
+        val before: DeletionRecord? = phone.store.record("alice")
+
+        assertEquals(LoginResult.STILL_DELETING, loginAs(phone, aliceAgain))
+
+        assertEquals(listOf("login sent"), phone.events)
+        assertEquals(before, phone.store.record("alice"))
+        assertEquals(credentialsOf(alice), phone.store.savedCredentials["alice"])
+        assertNull(phone.tokens.session.value)
+    }
+
+    // K7
+    @Test
+    fun login_withAnUnconfirmedCleanup_cleansFirstAndThenAsks() = runTest {
+        val phone = Phone(session = null)
+        phone.store.seed(alice, DeletionState.CLEANUP_PENDING, serverConfirmed = false)
+
+        assertEquals(LoginResult.ASK_TO_FINISH, loginAs(phone, aliceAgain))
+
+        assertEquals(listOf("login sent", "cleaned alice", "reminder saved alice"), phone.events)
+        assertEquals(DeletionState.REMINDER, phone.store.record("alice")?.state)
+        assertNull(phone.tokens.session.value)
+        phone.assertNothingSent()
+    }
+
+    // K7
+    @Test
+    fun login_withAnUnconfirmedCleanupThatFails_failsAndKeepsTheRecord() = runTest {
+        for (failure: Exception in listOf(IOException("disk full"), SQLiteException("locked"))) {
+            val phone = Phone(session = null)
+            phone.store.seed(alice, DeletionState.CLEANUP_PENDING, serverConfirmed = false)
+            val before: DeletionRecord? = phone.store.record("alice")
+            phone.cleaner.failures["alice"] = failure
+
+            assertEquals(LoginResult.FAILED, loginAs(phone, aliceAgain))
+
+            assertEquals(listOf("login sent"), phone.events)
+            assertEquals(before, phone.store.record("alice"))
+            assertNull(phone.tokens.session.value)
+        }
+    }
+
+    // K7
+    @Test
+    fun login_withAConfirmedCleanup_cleansAndFails() = runTest {
+        val phone = Phone(session = null)
+        phone.store.seed(alice, DeletionState.CLEANUP_PENDING, serverConfirmed = true)
+
+        assertEquals(LoginResult.FAILED, loginAs(phone, aliceAgain))
+
+        assertEquals(listOf("login sent", "cleaned alice", "record removed alice"), phone.events)
+        assertEquals(emptyList<DeletionRecord>(), phone.store.records.value)
+        assertNull(phone.tokens.session.value)
+        phone.assertNothingSent()
+    }
+
+    // K8
+    @Test
+    fun loginDuringADelete_waitsForItsAnswer() = bounded { background: CoroutineScope ->
+        val phone = Phone()
+        val server = HeldServer(phone)
+        val deleting: Deferred<DeletionResult> = background.async { phone.deletion.request("alice") }
+        server.firstSent.await()
+
+        val loginStarted = CompletableDeferred<Unit>()
+        val loggingIn: Deferred<LoginResult> = background.async {
+            phone.deletion.guardLogin(
+                login = {
+                    loginStarted.complete(Unit)
+                    bora
+                },
+                open = { true },
+            )
+        }
+        // Correct code can never start here, so the short wait can't make the test flaky.
+        val startedTooEarly: Boolean = withTimeoutOrNull(300) {
+            awaitDuring(loggingIn) { loginStarted.await() }
+        } != null
+        server.letAnswer.complete(Unit)
+
+        assertEquals(DeletionResult.DELETED, deleting.await())
+        assertEquals(LoginResult.SIGNED_IN, loggingIn.await())
+        assertFalse("The login asked the server during the DELETE", startedTooEarly)
+    }
+
+    // K8
+    @Test
+    fun retryDuringALogin_waitsUntilTheSessionIsSaved() = bounded { background: CoroutineScope ->
+        for (moment: String in listOf("asking the server", "saving")) {
+            val phone = Phone(session = null)
+            phone.store.seed(alice)
+            val deleteSent = CompletableDeferred<Unit>()
+            phone.deletionApi.answer = {
+                deleteSent.complete(Unit)
+                deleted()
+            }
+            val reached = CompletableDeferred<Unit>()
+            val goOn = CompletableDeferred<Unit>()
+            suspend fun holdDuring(current: String) {
+                if (current == moment) {
+                    reached.complete(Unit)
+                    goOn.await()
+                }
+            }
+            val loggingIn: Deferred<LoginResult> = background.async {
+                phone.deletion.guardLogin(
+                    login = {
+                        holdDuring("asking the server")
+                        bora
+                    },
+                    open = {
+                        holdDuring("saving")
+                        true
+                    },
+                )
+            }
+            awaitDuring(loggingIn) { reached.await() }
+
+            val retrying: Deferred<Unit> = background.async { phone.deletion.retryPending() }
+            // Correct code can never send here, so the short wait can't make the test flaky.
+            val sentTooEarly: Boolean = withTimeoutOrNull(300) { deleteSent.await() } != null
+            goOn.complete(Unit)
+
+            assertEquals(moment, LoginResult.SIGNED_IN, loggingIn.await())
+            retrying.await()
+            assertFalse("DELETE was sent while the login was $moment", sentTooEarly)
+            assertEquals(moment, listOf(bearer(alice)), phone.deletionApi.bearers)
+            assertNull(moment, phone.store.record("alice"))
+        }
+    }
+
+    // K9
+    @Test
+    fun loginThatEndsEarly_changesNothingAndFreesTheLock() = bounded { background: CoroutineScope ->
+        for (ending: String in listOf("null", "throws", "cancelled")) {
+            val phone = Phone(session = null)
+            phone.store.seed(alice)
+            val before: List<DeletionRecord> = phone.store.records.value
+            val started = CompletableDeferred<Unit>()
+            val loggingIn: Deferred<LoginResult> = background.async {
+                phone.deletion.guardLogin(
+                    login = {
+                        started.complete(Unit)
+                        when (ending) {
+                            "throws" -> throw IllegalStateException("login broke")
+                            "cancelled" -> awaitCancellation()
+                            else -> null
+                        }
+                    },
+                    open = { opened: AuthSession -> phone.events.add("opened ${opened.userId}") },
+                )
+            }
+            when (ending) {
+                "null" -> assertEquals(LoginResult.FAILED, loggingIn.await())
+                "throws" -> try {
+                    loggingIn.await()
+                } catch (e: IllegalStateException) {
+                    // The caller may see it: the rule is only about the records and the lock.
+                }
+                else -> {
+                    awaitDuring(loggingIn) { started.await() }
+                    loggingIn.cancel()
+                    loggingIn.join()
+                }
+            }
+
+            assertEquals(ending, emptyList<String>(), phone.events)
+            assertEquals(ending, before, phone.store.records.value)
+            assertEquals(ending, credentialsOf(alice), phone.store.savedCredentials["alice"])
+            // A lock that is still held would make this wait forever.
+            val next: Deferred<LoginResult> = background.async { loginAs(phone, bora) }
+            assertEquals(ending, LoginResult.SIGNED_IN, next.await())
+        }
+    }
+
+    // K9
+    @Test
+    fun login_withUnreadableRecords_failsAndOpensNothing() = runTest {
+        val phone = Phone(session = null)
+        val deletion: AccountDeletionImpl =
+            phone.deletionWith(phone.refreshApi, phone.deletionApi, UnreadableDeletionStore(phone.store))
+        val opened: MutableList<AuthSession> = mutableListOf()
+
+        val result: LoginResult = deletion.guardLogin(
+            login = { alice },
+            open = { session: AuthSession -> opened.add(session) },
+        )
+
+        assertEquals(LoginResult.FAILED, result)
+        assertEquals(emptyList<AuthSession>(), opened)
+    }
+
+    // --- Finishing a deletion with a new login ---
+
+    // K4
+    @Test
+    fun requestWith_savesTheNewTokensAndOpensNoSession() = runTest {
+        val signedIn: Map<AuthSession?, UserProfile?> = mapOf(null to null, bora to profileFor("bora"))
+        for ((current: AuthSession?, profile: UserProfile?) in signedIn) {
+            val phone = Phone(session = current, profile = profile)
+            phone.store.seed(alice, DeletionState.REMINDER)
+            var recordAtDelete: DeletionRecord? = null
+            var tokensAtDelete: DeletionCredentials? = null
+            phone.deletionApi.answer = {
+                recordAtDelete = phone.store.record("alice")
+                tokensAtDelete = phone.store.savedCredentials["alice"]
+                deleted()
+            }
+
+            assertEquals(DeletionResult.DELETED, phone.deletion.requestWith(aliceAgain))
+
+            assertEquals(DeletionState.DELETION_PENDING, recordAtDelete?.state)
+            // From the reminder: the profile on the phone is not hers.
+            assertEquals("alice@example.com", recordAtDelete?.email)
+            assertEquals(credentialsOf(aliceAgain), tokensAtDelete)
+            assertEquals(listOf(bearer(aliceAgain)), phone.deletionApi.bearers)
+            // The same steps as request, without "session closed".
+            assertEquals(
+                listOf(
+                    "record saved alice",
+                    "DELETE sent",
+                    "cleanup saved alice confirmed=true",
+                    "cleaned alice",
+                    "record removed alice",
+                ),
+                phone.events,
+            )
+            assertEquals(current, phone.tokens.session.value)
+            assertEquals(emptyList<AuthSession>(), phone.tokens.saved)
+            assertEquals(profile, phone.profiles.state.value)
+        }
+    }
+
+    // K4
+    @Test
+    fun requestWith_timeouts_areTriedThreeTimesInAll() = runTest {
+        val phone = Phone(session = null, profile = null)
+        phone.store.seed(alice, DeletionState.REMINDER)
+        val sentAt: MutableList<Long> = Collections.synchronizedList(mutableListOf())
+        phone.deletionApi.answer = {
+            sentAt.add(currentTime)
+            timedOut()
+        }
+
+        assertEquals(DeletionResult.UNCONFIRMED, phone.deletion.requestWith(aliceAgain))
+
+        assertEquals(listOf(0L, 1_000L, 3_000L), sentAt)
+        phone.assertStillPending("three timeouts", credentialsOf(aliceAgain))
+    }
+
+    // K4
+    @Test
+    fun requestWith_thatCannotStart_keepsTheReminder() = runTest {
+        val cases: Map<DeletionResult, (Phone) -> Unit> = mapOf(
+            DeletionResult.OFFLINE to { phone: Phone -> phone.network.isOnline.value = false },
+            DeletionResult.NOT_SAVED to { phone: Phone ->
+                phone.store.failWhen = { write: StoreWrite, _: String -> write == StoreWrite.ADD }
+            },
+        )
+        for ((expected: DeletionResult, breakIt: (Phone) -> Unit) in cases) {
+            val phone = Phone(session = null, profile = null)
+            phone.store.seed(alice, DeletionState.REMINDER)
+            val before: DeletionRecord? = phone.store.record("alice")
+            breakIt(phone)
+
+            assertEquals(expected, phone.deletion.requestWith(aliceAgain))
+
+            assertEquals("$expected", before, phone.store.record("alice"))
+            assertEquals("$expected", emptyList<String>(), phone.events)
+        }
+    }
+
+    // K4
+    @Test
+    fun requestWith_callerCancelledRightAfterTheSave_everythingStillRuns() = runTest {
+        val phone = Phone(session = null, profile = null)
+        phone.store.seed(alice, DeletionState.REMINDER)
+        val caller: Deferred<DeletionResult> =
+            async(SupervisorJob(), CoroutineStart.LAZY) { phone.deletion.requestWith(aliceAgain) }
+        phone.store.afterAdd = { caller.cancel() }
+
+        caller.join()
+
+        assertEquals("The record was never saved", "record saved alice", phone.events.firstOrNull())
+        awaitNoRecords(phone)
+        assertEquals(listOf(bearer(aliceAgain)), phone.deletionApi.bearers)
+        assertEquals(listOf("alice"), phone.cleaner.requested)
+    }
+
+    // --- The card on Profile ---
+
+    // N1
+    @Test
+    fun notices_showOpenDeletionsAndFollowChanges() = runTest {
+        val phone = Phone(session = null)
+        phone.store.seed(alice)
+        phone.store.seed(bora, DeletionState.REMINDER)
+        phone.store.seed(sessionFor("cem"), DeletionState.CLEANUP_PENDING, serverConfirmed = false)
+        phone.store.seed(sessionFor("deniz"), DeletionState.CLEANUP_PENDING, serverConfirmed = true)
+
+        phone.deletion.notices.test {
+            assertEquals(listOf(phone.store.record("alice"), phone.store.record("bora")), awaitItem())
+
+            phone.store.markReminder("alice")
+            assertEquals(listOf(phone.store.record("alice"), phone.store.record("bora")), awaitItem())
+
+            phone.store.markCleanup("bora", serverConfirmed = true)
+            assertEquals(listOf(phone.store.record("alice")), awaitItem())
+
+            phone.store.remove("alice")
+            assertEquals(emptyList<DeletionRecord>(), awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    // N1
+    @Test
+    fun notices_unreadableRecords_areEmpty() = runTest {
+        val phone = Phone(session = null)
+        phone.store.seed(alice, DeletionState.REMINDER)
+        val deletion: AccountDeletionImpl =
+            phone.deletionWith(phone.refreshApi, phone.deletionApi, UnreadableDeletionStore(phone.store))
+
+        assertEquals(emptyList<DeletionRecord>(), deletion.notices.first())
+    }
+
+    // N2
+    @Test
+    fun dismissReminder_removesOnlyThatReminder() = runTest {
+        val phone = Phone(session = null)
+        phone.store.seed(alice, DeletionState.REMINDER)
+        phone.store.seed(bora, DeletionState.REMINDER)
+        phone.store.seed(sessionFor("cem"))
+        phone.store.seed(sessionFor("deniz"), DeletionState.CLEANUP_PENDING, serverConfirmed = false)
+        val others: List<DeletionRecord> = phone.store.records.value.filter { it.userId != "alice" }
+
+        for (user: String in listOf("alice", "cem", "deniz")) {
+            phone.deletion.dismissReminder(user)
+        }
+
+        assertEquals(others, phone.store.records.value)
+        assertEquals(credentialsOf(sessionFor("cem")), phone.store.savedCredentials["cem"])
+        assertEquals(emptyList<String>(), phone.cleaner.requested)
+        phone.assertNothingSent()
+    }
+
+    // N2
+    @Test
+    fun dismissReminder_failedWrite_isNotThrown() = runTest {
+        val phone = Phone(session = null)
+        phone.store.seed(alice, DeletionState.REMINDER)
+        phone.store.failWhen = { write: StoreWrite, _: String -> write == StoreWrite.REMOVE_REMINDER }
+
+        phone.deletion.dismissReminder("alice")
+
+        assertEquals(DeletionState.REMINDER, phone.store.record("alice")?.state)
     }
 }

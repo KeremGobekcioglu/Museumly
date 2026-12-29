@@ -8,4 +8,7 @@ interface ProfileRepository {
     val profile: Flow<UserProfile?>
     suspend fun refresh(): ApiResult<UserProfile>
     suspend fun clear()
+
+    /** Runs as long as the app lives: removes the cached profile whenever its user is not signed in. */
+    suspend fun observeOwner()
 }

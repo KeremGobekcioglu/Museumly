@@ -71,4 +71,8 @@ class ProfileStore @Inject constructor(
 
         }
     }
+
+    override suspend fun clearUnless(isAllowed: suspend (userId: String) -> Boolean) {
+        TODO("Account deletion, step 4")
+    }
 }

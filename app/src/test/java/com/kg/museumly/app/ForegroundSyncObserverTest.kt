@@ -6,10 +6,14 @@ import com.kg.museumly.domain.AccountDeletion
 import com.kg.museumly.domain.AuthRepository
 import com.kg.museumly.domain.DeletionResult
 import com.kg.museumly.domain.LibrarySyncScheduler
+import com.kg.museumly.domain.LoginResult
 import com.kg.museumly.domain.NetworkMonitor
+import com.kg.museumly.domain.model.AuthSession
+import com.kg.museumly.domain.model.DeletionRecord
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -44,6 +48,24 @@ class ForegroundSyncObserverTest {
 
         override suspend fun retryPending() {
             events.add("retry")
+        }
+
+        // The observer uses none of these.
+        override val notices: Flow<List<DeletionRecord>> = flowOf(emptyList())
+
+        override suspend fun dismissReminder(userId: String) {
+            error("not used here")
+        }
+
+        override suspend fun guardLogin(
+            login: suspend () -> AuthSession?,
+            open: suspend (AuthSession) -> Boolean,
+        ): LoginResult {
+            error("not used here")
+        }
+
+        override suspend fun requestWith(session: AuthSession): DeletionResult {
+            error("not used here")
         }
     }
 

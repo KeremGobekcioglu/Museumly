@@ -386,6 +386,35 @@ class DeletionStoreTest {
         }
     }
 
+    // N2
+    @Test
+    fun removeReminder_removesOnlyThatUsersReminder() {
+        val cem: AuthSession = session("cem", "c")
+        val deniz: AuthSession = session("deniz", "d")
+        val key: Aead = newKey()
+        var expected: List<DeletionRecord> = emptyList()
+        withStore(key) { store: DeletionStoreInterface ->
+            for (user: AuthSession in listOf(ali, bora, cem, deniz)) {
+                store.add(user, "${user.userId}@example.com", null)
+            }
+            store.markReminder(ali.userId)
+            store.markReminder(bora.userId)
+            store.markCleanup(deniz.userId, serverConfirmed = false)
+            expected = store.records.first().filter { it.userId != ali.userId }
+
+            // Cem is DELETION_PENDING and Deniz is CLEANUP_PENDING.
+            for (user: AuthSession in listOf(ali, cem, deniz)) {
+                store.removeReminder(user.userId)
+            }
+        }
+
+        withStore(key) { store: DeletionStoreInterface ->
+            assertEquals(expected, store.records.first())
+            assertEquals(DeletionState.REMINDER, recordOf(store, bora)?.state)
+            assertEquals(credentialsOf(cem), store.credentials(cem.userId))
+        }
+    }
+
     private suspend fun assertBoraIsUnchanged(store: DeletionStoreInterface) {
         assertEquals(pending(bora, "bora@example.com", BORA_PHOTO), recordOf(store, bora))
         assertEquals(credentialsOf(bora), store.credentials(bora.userId))

@@ -48,4 +48,55 @@
     <string name="wallpaper_home">Home screen</string>
     <string name="wallpaper_lock">Lock screen</string>
     <string name="wallpaper_both">Both</string>
+
+    <!-- Account deletion -->
+    <string name="delete_account">Delete account</string>
+    <string name="delete_confirm_title">Delete your account?</string>
+    <string name="delete_confirm_body">The Museumly account %1$s will be deleted for good. This can\'t be undone.</string>
+    <string name="delete_confirm_data">Your profile, favorites and shares</string>
+    <string name="delete_confirm_unsynced">Changes that aren\'t synced yet</string>
+    <string name="delete_confirm_google">Your Google account stays</string>
+    <string name="delete_confirm_note">If the connection drops, we finish it the next time you open the app online, even if another account is signed in.</string>
+    <string name="delete_cancel">Cancel</string>
+    <string name="delete_working_title">Deleting your account…</string>
+    <string name="delete_working_body">You can close this. We\'ll keep going.</string>
+    <string name="delete_close">Close</string>
+    <string name="delete_ok">OK</string>
+    <string name="delete_done_title">Your account was deleted</string>
+    <string name="delete_done_body">You can keep browsing as a guest.</string>
+    <string name="delete_unconfirmed_title">Not confirmed yet</string>
+    <string name="delete_unconfirmed_body">We couldn\'t confirm whether your account was deleted. We\'ll try again the next time you open the app online.</string>
+    <string name="delete_device_only_title">Not confirmed</string>
+    <string name="delete_device_only_body">We removed your data from this device. We couldn\'t confirm whether your Museumly account was deleted.</string>
+    <string name="delete_needs_sign_in_title">Sign in to finish</string>
+    <string name="delete_needs_sign_in_body">We couldn\'t send the request. Sign in with this account again to finish the deletion.</string>
+    <string name="delete_offline_title">You\'re offline</string>
+    <string name="delete_offline_body">Nothing was deleted. Connect to the internet and try again.</string>
+    <string name="delete_nothing_title">Nothing was deleted</string>
+    <string name="delete_account_changed_body">This account isn\'t signed in any more.</string>
+    <string name="delete_not_saved_body">Something went wrong on this phone. Try again.</string>
+    <string name="delete_load_error_title">Couldn\'t load your account</string>
+    <string name="delete_load_error_body">Check your connection and try again.</string>
+
+    <!-- Card on Profile. %1$s is the masked email or deletion_unknown_account. -->
+    <string name="deletion_unknown_account">your Museumly account</string>
+    <string name="deletion_reminder_title">Deletion not confirmed</string>
+    <string name="deletion_reminder_guest">We couldn\'t confirm the deletion of %1$s. Sign in with that Google account to finish it. If the account is already gone, signing in creates a new, empty one.</string>
+    <string name="deletion_reminder_other_user">We couldn\'t confirm the deletion of %1$s. To finish it, sign out and sign in with that account.</string>
+    <string name="deletion_reminder_same_user">You asked to delete this account, %1$s, but we couldn\'t confirm it. Finish it with Delete account below.</string>
+    <string name="deletion_reminder_same_user_no_email">You asked to delete this account, but we couldn\'t confirm it. Finish it with Delete account below.</string>
+    <string name="deletion_pending_title">Deletion pending</string>
+    <string name="deletion_pending_body">Deletion of %1$s isn\'t confirmed yet. We try again each time you open the app online.</string>
+    <string name="deletion_sign_in">Sign in with this account</string>
+    <string name="deletion_web">Request deletion on the web</string>
+    <string name="deletion_dismiss">Dismiss</string>
+
+    <!-- Sign-in screen -->
+    <string name="finish_deletion_title">Finish deleting this account?</string>
+    <string name="finish_deletion_body">You asked to delete it, but we couldn\'t confirm that it happened.</string>
+    <string name="finish_deletion_confirm">Finish deletion</string>
+    <string name="finish_deletion_sign_in">Just sign in</string>
+    <string name="finish_deletion_note">If you just sign in, the reminder stays in your Profile.</string>
+    <string name="still_deleting_title">This account is being deleted</string>
+    <string name="still_deleting_body">You can\'t sign in with it now. Try again in a moment.</string>
 </resources>

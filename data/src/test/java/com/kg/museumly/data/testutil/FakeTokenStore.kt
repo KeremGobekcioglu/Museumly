@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 import java.time.Instant
+import java.util.Collections
 
 // Year 2100, so tests need no clock.
 const val FAR_FUTURE_SECONDS: Long = 4102444800L
@@ -40,6 +41,9 @@ class FakeTokenStore(
     @Volatile
     var failOnClose: Boolean = false
 
+    /** Every session passed to save. signIn is only test setup and does not count. */
+    val saved: MutableList<AuthSession> = Collections.synchronizedList(mutableListOf())
+
     val accessToken: String?
         get() {
             return session.value?.accessToken
@@ -50,6 +54,7 @@ class FakeTokenStore(
     }
 
     override suspend fun save(session: AuthSession) {
+        saved.add(session)
         this.session.value = session
     }
 

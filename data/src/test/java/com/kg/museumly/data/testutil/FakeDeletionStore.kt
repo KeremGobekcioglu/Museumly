@@ -5,16 +5,24 @@ import com.kg.museumly.domain.model.AuthSession
 import com.kg.museumly.domain.model.DeletionCredentials
 import com.kg.museumly.domain.model.DeletionRecord
 import com.kg.museumly.domain.model.DeletionState
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
-enum class StoreWrite { ADD, ALREADY_DELETED, REPLACE_CREDENTIALS, RETRY_TIME, CLEANUP, REMINDER, REMOVE }
+enum class StoreWrite { ADD, ALREADY_DELETED, REPLACE_CREDENTIALS, RETRY_TIME, CLEANUP, REMINDER, REMOVE, REMOVE_REMINDER }
 
 fun credentialsOf(session: AuthSession): DeletionCredentials {
     return DeletionCredentials(session.accessToken, session.refreshToken, session.refreshExpiresAt)
+}
+
+/** The same store, but its records can't be read. */
+class UnreadableDeletionStore(store: FakeDeletionStore) : DeletionStoreInterface by store {
+    override val records: Flow<List<DeletionRecord>> = flow { throw IOException("unreadable") }
 }
 
 /** Follows the interface's comments. Successful writes go to the shared event list. */
@@ -125,6 +133,16 @@ class FakeDeletionStore(private val events: MutableList<String>) : DeletionStore
         records.update { current: List<DeletionRecord> -> current.filter { it.userId != userId } }
         savedCredentials.remove(userId)
         events.add("record removed $userId")
+    }
+
+    override suspend fun removeReminder(userId: String) {
+        failIfAsked(StoreWrite.REMOVE_REMINDER, userId)
+        val before: List<DeletionRecord> = records.getAndUpdate { current: List<DeletionRecord> ->
+            current.filter { it.userId != userId || it.state != DeletionState.REMINDER }
+        }
+        if (before.any { it.userId == userId && it.state == DeletionState.REMINDER }) {
+            events.add("reminder removed $userId")
+        }
     }
 
     private fun put(record: DeletionRecord) {

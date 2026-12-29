@@ -2,6 +2,7 @@ package com.kg.museumly.presentation.feature.profile
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kg.museumly.domain.AccountDeletion
 import com.kg.museumly.domain.ArtworkRepository
 import com.kg.museumly.domain.AuthRepository
 import com.kg.museumly.domain.ProfileRepository
@@ -31,6 +32,7 @@ class ProfileViewModel(
     private val authRepository: AuthRepository,
     private val profileRepository: ProfileRepository,
     artworkRepository: ArtworkRepository,
+    private val accountDeletion: AccountDeletion,
     private val clock: Clock,
 ) : ViewModel() {
 
@@ -39,7 +41,8 @@ class ProfileViewModel(
         authRepository: AuthRepository,
         profileRepository: ProfileRepository,
         artworkRepository: ArtworkRepository,
-    ) : this(authRepository, profileRepository, artworkRepository, Clock.systemDefaultZone())
+        accountDeletion: AccountDeletion,
+    ) : this(authRepository, profileRepository, artworkRepository, accountDeletion, Clock.systemDefaultZone())
 
     private val _effects = Channel<ProfileEffect>(Channel.BUFFERED)
     val effects: Flow<ProfileEffect> = _effects.receiveAsFlow()
@@ -70,6 +73,14 @@ class ProfileViewModel(
                     authRepository.signOut()
                 }
             }
+            ProfileIntent.DeleteClicked -> TODO("Account deletion, step 4")
+            ProfileIntent.DeleteConfirmed -> TODO("Account deletion, step 4")
+            ProfileIntent.DeleteCancelled -> TODO("Account deletion, step 4")
+            ProfileIntent.WorkingSheetClosed -> TODO("Account deletion, step 4")
+            ProfileIntent.DeletionResultClosed -> TODO("Account deletion, step 4")
+            ProfileIntent.LoadErrorClosed -> TODO("Account deletion, step 4")
+            ProfileIntent.NoticeWebClicked -> TODO("Account deletion, step 4")
+            is ProfileIntent.NoticeDismissed -> TODO("Account deletion, step 4")
         }
     }
 

@@ -13,4 +13,7 @@ interface ProfileStoreInterface {
 
     /** Clears the cached profile only if it belongs to this user. */
     suspend fun clearIf(userId: String)
+
+    /** Removes the cached profile unless isAllowed answers true for its user. Asked inside the write. */
+    suspend fun clearUnless(isAllowed: suspend (userId: String) -> Boolean)
 }

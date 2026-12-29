@@ -62,4 +62,8 @@ class ProfileRepositoryImpl @Inject constructor(
     override suspend fun clear() {
         profileStore.clear()
     }
+
+    override suspend fun observeOwner() {
+        TODO("Account deletion, step 4")
+    }
 }

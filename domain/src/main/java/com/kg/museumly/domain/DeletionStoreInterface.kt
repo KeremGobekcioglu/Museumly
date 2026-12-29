@@ -40,4 +40,7 @@ interface DeletionStoreInterface
     suspend fun markReminder(userId: String)
 
     suspend fun remove(userId: String)
+
+    /** Removes this user's record only while it is a REMINDER. Checked inside the write. */
+    suspend fun removeReminder(userId: String)
 }

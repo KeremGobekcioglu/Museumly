@@ -3,6 +3,7 @@ package com.kg.museumly.presentation.feature.auth
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kg.museumly.domain.AuthRepository
+import com.kg.museumly.domain.LoginResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import jakarta.inject.Inject
 import kotlinx.coroutines.channels.Channel
@@ -36,10 +37,30 @@ class AuthViewModel @Inject constructor(
         }
     }
 
+    fun onFinishDeletion() {
+        TODO("Account deletion, step 4")
+    }
+
+    fun onJustSignIn() {
+        TODO("Account deletion, step 4")
+    }
+
+    fun onStillDeletingClosed() {
+        TODO("Account deletion, step 4")
+    }
+
+    fun onWorkingSheetClosed() {
+        TODO("Account deletion, step 4")
+    }
+
+    fun onDeletionResultClosed() {
+        TODO("Account deletion, step 4")
+    }
+
     private fun login(idToken: String) {
         _uiState.value = AuthUiState(isLoading = true)
         viewModelScope.launch {
-            if (authRepository.loginWithGoogle(idToken)) {
+            if (authRepository.loginWithGoogle(idToken) == LoginResult.SIGNED_IN) {
                 _uiState.value = AuthUiState()
                 _effects.trySend(AuthEffect.SignedIn)
             } else {
