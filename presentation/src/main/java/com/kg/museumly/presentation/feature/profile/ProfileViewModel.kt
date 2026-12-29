@@ -3,13 +3,16 @@ package com.kg.museumly.presentation.feature.profile
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kg.museumly.domain.AccountDeletion
+import com.kg.museumly.domain.ApiResult
 import com.kg.museumly.domain.ArtworkRepository
 import com.kg.museumly.domain.AuthRepository
+import com.kg.museumly.domain.DeletionResult
 import com.kg.museumly.domain.ProfileRepository
 import com.kg.museumly.domain.model.UserProfile
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -26,6 +29,18 @@ import javax.inject.Inject
 
 private val MemberSinceFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
 private val VisitDayFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+
+/** What the delete button and its sheets need. The functions below change it only on the main thread. */
+private data class DeletionUi(
+    /** The account on the confirm sheet. Not null: the sheet is open. */
+    val askedAccount: UserProfile? = null,
+    /** /me is loading, because the sheet needs an email first. */
+    val isLoadingAccount: Boolean = false,
+    val isDeleting: Boolean = false,
+    val showWorkingSheet: Boolean = false,
+    val result: DeletionResult? = null,
+    val showLoadError: Boolean = false,
+)
 
 @HiltViewModel
 class ProfileViewModel(
@@ -47,13 +62,18 @@ class ProfileViewModel(
     private val _effects = Channel<ProfileEffect>(Channel.BUFFERED)
     val effects: Flow<ProfileEffect> = _effects.receiveAsFlow()
 
+    // Its own flow: state stops 5 seconds after the screen is gone, but a deletion goes on.
+    private val deletion: MutableStateFlow<DeletionUi> = MutableStateFlow(DeletionUi())
+
     val state: StateFlow<ProfileUiState> = combine(
         authRepository.isSignedIn,
         profileRepository.profile,
         artworkRepository.getFavoritesIds(),
         artworkRepository.getSharedIds(),
-    ) { signedIn: Boolean, profile: UserProfile?, favoriteIds: Set<String>, sharedIds: Set<String> ->
-        toUiState(signedIn, profile, favoriteIds.size, sharedIds.size)
+        deletion,
+    ) { signedIn: Boolean, profile: UserProfile?, favoriteIds: Set<String>, sharedIds: Set<String>, deletionUi: DeletionUi ->
+        val ticket: ProfileUiState = toUiState(signedIn, profile, favoriteIds.size, sharedIds.size)
+        return@combine withDeletion(ticket, deletionUi)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), toUiState(false, null, 0, 0))
 
     init {
@@ -73,15 +93,81 @@ class ProfileViewModel(
                     authRepository.signOut()
                 }
             }
-            ProfileIntent.DeleteClicked -> TODO("Account deletion, step 4")
-            ProfileIntent.DeleteConfirmed -> TODO("Account deletion, step 4")
-            ProfileIntent.DeleteCancelled -> TODO("Account deletion, step 4")
-            ProfileIntent.WorkingSheetClosed -> TODO("Account deletion, step 4")
-            ProfileIntent.DeletionResultClosed -> TODO("Account deletion, step 4")
-            ProfileIntent.LoadErrorClosed -> TODO("Account deletion, step 4")
+            ProfileIntent.DeleteClicked -> askToDelete()
+            ProfileIntent.DeleteConfirmed -> deleteAskedAccount()
+            ProfileIntent.DeleteCancelled -> {
+                deletion.value = deletion.value.copy(askedAccount = null)
+            }
+            ProfileIntent.WorkingSheetClosed -> {
+                // Only the sheet: isDeleting stays, so the result still appears.
+                deletion.value = deletion.value.copy(showWorkingSheet = false)
+            }
+            ProfileIntent.DeletionResultClosed -> {
+                deletion.value = deletion.value.copy(result = null)
+            }
+            ProfileIntent.LoadErrorClosed -> {
+                deletion.value = deletion.value.copy(showLoadError = false)
+            }
             ProfileIntent.NoticeWebClicked -> TODO("Account deletion, step 4")
             is ProfileIntent.NoticeDismissed -> TODO("Account deletion, step 4")
         }
+    }
+
+    /** Opens the confirm sheet. It shows an email, so there has to be a profile first. */
+    private fun askToDelete() {
+        val current: DeletionUi = deletion.value
+        // Already asking, loading or deleting: a further tap must not start anything.
+        if (current.askedAccount != null || current.isLoadingAccount || current.isDeleting) {
+            return
+        }
+        // Before the launch, so the next tap already sees it.
+        deletion.value = current.copy(isLoadingAccount = true)
+        viewModelScope.launch {
+            val account: UserProfile? = loadAccount()
+            // The whole account is kept, its id too: the request must be for the account on the sheet,
+            // even when someone else is signed in by the time the user confirms.
+            deletion.value = deletion.value.copy(
+                askedAccount = account,
+                isLoadingAccount = false,
+                showLoadError = account == null,
+            )
+        }
+    }
+
+    /** The cached profile, or a fresh one when there is none. Null when /me gave no usable answer. */
+    private suspend fun loadAccount(): UserProfile? {
+        val cached: UserProfile? = profileRepository.profile.first()
+        if (cached != null) {
+            return cached
+        }
+        val loaded: ApiResult<UserProfile> = profileRepository.refresh()
+        if (loaded is ApiResult.Success) {
+            return loaded.value
+        }
+        return null
+    }
+
+    /** The user confirmed. Works only while the confirm sheet is open. */
+    private fun deleteAskedAccount() {
+        val account: UserProfile = deletion.value.askedAccount ?: return
+        // First close the sheet, then launch: the second tap of a double tap finds no open sheet.
+        deletion.value = deletion.value.copy(askedAccount = null, isDeleting = true, showWorkingSheet = true)
+        viewModelScope.launch {
+            val result: DeletionResult = accountDeletion.request(account.id)
+            // Also when the working sheet was closed: the user has to learn how it ended.
+            deletion.value = deletion.value.copy(isDeleting = false, showWorkingSheet = false, result = result)
+        }
+    }
+
+    private fun withDeletion(ticket: ProfileUiState, deletionUi: DeletionUi): ProfileUiState {
+        return ticket.copy(
+            showDeleteSheet = deletionUi.askedAccount != null,
+            deleteEmail = deletionUi.askedAccount?.email,
+            isDeleting = deletionUi.isDeleting,
+            showWorkingSheet = deletionUi.showWorkingSheet,
+            deletionResult = deletionUi.result,
+            showLoadError = deletionUi.showLoadError,
+        )
     }
 
     private fun toUiState(signedIn: Boolean, profile: UserProfile?, favoriteCount: Int, sharedCount: Int): ProfileUiState {
