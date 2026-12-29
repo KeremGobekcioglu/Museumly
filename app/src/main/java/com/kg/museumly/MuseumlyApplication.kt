@@ -19,6 +19,7 @@ import com.kg.museumly.domain.AccountDeletion
 import com.kg.museumly.domain.AuthRepository
 import com.kg.museumly.domain.LibrarySyncScheduler
 import com.kg.museumly.domain.NetworkMonitor
+import com.kg.museumly.domain.ProfileRepository
 @HiltAndroidApp
 class Museumly : Application(), SingletonImageLoader.Factory, Configuration.Provider {
     @Inject lateinit var imageLoader: ImageLoader
@@ -28,6 +29,7 @@ class Museumly : Application(), SingletonImageLoader.Factory, Configuration.Prov
     @Inject lateinit var syncScheduler: LibrarySyncScheduler
     @Inject lateinit var accountDeletion: AccountDeletion
     @Inject lateinit var networkMonitor: NetworkMonitor
+    @Inject lateinit var profileRepository: ProfileRepository
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -42,6 +44,10 @@ class Museumly : Application(), SingletonImageLoader.Factory, Configuration.Prov
             // Otherwise guest rows could move into that account and be deleted with it.
             accountDeletion.finishLocalWork()
             guestTransfer.observeSignIns()
+        }
+        // Its own launch: observeSignIns never returns, so nothing after it would run.
+        applicationScope.launch {
+            profileRepository.observeOwner()
         }
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             ForegroundSyncObserver(

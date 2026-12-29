@@ -63,7 +63,24 @@ class ProfileRepositoryImpl @Inject constructor(
         profileStore.clear()
     }
 
+    // Sign-out, a refused refresh, the deadline of the session or a deletion: all of them change the owner,
+    // so this one place covers every way a login can end. Favorites and shares are not touched.
     override suspend fun observeOwner() {
-        TODO("Account deletion, step 4")
+        authTokenStore.currentUserId().collect {
+            // The value only says that something changed. Who is signed in is asked again inside the write.
+            removeProfileOfOthers()
+        }
+    }
+
+    private suspend fun removeProfileOfOthers() {
+        try {
+            profileStore.clearUnless { cachedUserId: String ->
+                // Read now, not earlier: Ali may have signed in again before this write runs.
+                return@clearUnless cachedUserId == authTokenStore.currentUserId().first()
+            }
+        } catch (e: IOException) {
+            // Not thrown, or the collecting would end. The next change of the owner tries again.
+            Log.w(TAG, "Profile of an ended login not removed: ${e.javaClass.simpleName}")
+        }
     }
 }

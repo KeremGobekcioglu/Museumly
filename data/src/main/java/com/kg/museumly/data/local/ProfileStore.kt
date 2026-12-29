@@ -73,6 +73,17 @@ class ProfileStore @Inject constructor(
     }
 
     override suspend fun clearUnless(isAllowed: suspend (userId: String) -> Boolean) {
-        TODO("Account deletion, step 4")
+        context.profileStore.edit { prefs ->
+            // Empty: nothing to protect, so nothing to ask.
+            val raw: String = prefs[profileKey] ?: return@edit
+            val cached: UserProfile? = runCatching {
+                json.decodeFromString<MeResponse>(raw).toUserProfile()
+            }.getOrNull()
+            // Unreadable: we can't tell whose it is, and the app can't use it anyway.
+            // Otherwise asked here, inside the write: a new sign-in can't save its profile in between.
+            if (cached == null || !isAllowed(cached.id)) {
+                prefs.remove(profileKey)
+            }
+        }
     }
 }
