@@ -333,7 +333,16 @@ private class DeletionStore(
     }
 
     override suspend fun removeReminder(userId: String) {
-        TODO("Account deletion, step 4")
+        dataStore.updateData { current: List<StoredDeletion> ->
+            for (item: StoredDeletion in current) {
+                // Checked inside the write: a new login may have turned the reminder into a running deletion.
+                if (item.userId == userId && item.state == DeletionState.REMINDER) {
+                    return@updateData without(current, userId)
+                }
+            }
+            // No record, or one that is still needed: its tokens have to stay.
+            return@updateData current
+        }
     }
 
     /** On the IO thread, because the Keystore can be slow. */

@@ -8,6 +8,8 @@ import com.kg.museumly.domain.ArtworkRepository
 import com.kg.museumly.domain.AuthRepository
 import com.kg.museumly.domain.DeletionResult
 import com.kg.museumly.domain.ProfileRepository
+import com.kg.museumly.domain.model.DeletionRecord
+import com.kg.museumly.domain.model.DeletionState
 import com.kg.museumly.domain.model.UserProfile
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
@@ -65,15 +67,29 @@ class ProfileViewModel(
     // Its own flow: state stops 5 seconds after the screen is gone, but a deletion goes on.
     private val deletion: MutableStateFlow<DeletionUi> = MutableStateFlow(DeletionUi())
 
-    val state: StateFlow<ProfileUiState> = combine(
+    private val notices: Flow<List<DeletionNotice>> = combine(
+        accountDeletion.notices,
+        authRepository.signedInUserId,
+    ) { records: List<DeletionRecord>, signedInUserId: String? ->
+        return@combine toNotices(records, signedInUserId)
+    }
+
+    private val ticket: Flow<ProfileUiState> = combine(
         authRepository.isSignedIn,
         profileRepository.profile,
         artworkRepository.getFavoritesIds(),
         artworkRepository.getSharedIds(),
+    ) { signedIn: Boolean, profile: UserProfile?, favoriteIds: Set<String>, sharedIds: Set<String> ->
+        toUiState(signedIn, profile, favoriteIds.size, sharedIds.size)
+    }
+
+    // In two steps, because combine takes at most five typed flows.
+    val state: StateFlow<ProfileUiState> = combine(
+        ticket,
         deletion,
-    ) { signedIn: Boolean, profile: UserProfile?, favoriteIds: Set<String>, sharedIds: Set<String>, deletionUi: DeletionUi ->
-        val ticket: ProfileUiState = toUiState(signedIn, profile, favoriteIds.size, sharedIds.size)
-        return@combine withDeletion(ticket, deletionUi)
+        notices,
+    ) { ticketState: ProfileUiState, deletionUi: DeletionUi, cards: List<DeletionNotice> ->
+        return@combine withDeletion(ticketState, deletionUi, cards)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), toUiState(false, null, 0, 0))
 
     init {
@@ -108,8 +124,13 @@ class ProfileViewModel(
             ProfileIntent.LoadErrorClosed -> {
                 deletion.value = deletion.value.copy(showLoadError = false)
             }
-            ProfileIntent.NoticeWebClicked -> TODO("Account deletion, step 4")
-            is ProfileIntent.NoticeDismissed -> TODO("Account deletion, step 4")
+            // Opening the page proves nothing about the account, so the card stays.
+            ProfileIntent.NoticeWebClicked -> _effects.trySend(ProfileEffect.OpenDeletionPage)
+            is ProfileIntent.NoticeDismissed -> {
+                viewModelScope.launch {
+                    accountDeletion.dismissReminder(intent.userId)
+                }
+            }
         }
     }
 
@@ -159,14 +180,41 @@ class ProfileViewModel(
         }
     }
 
-    private fun withDeletion(ticket: ProfileUiState, deletionUi: DeletionUi): ProfileUiState {
-        return ticket.copy(
+    private fun toNotices(records: List<DeletionRecord>, signedInUserId: String?): List<DeletionNotice> {
+        val cards: MutableList<DeletionNotice> = mutableListOf()
+        for (record: DeletionRecord in records) {
+            cards.add(
+                DeletionNotice(
+                    userId = record.userId,
+                    maskedEmail = maskEmail(record.email),
+                    isPending = record.state == DeletionState.DELETION_PENDING,
+                    isGuest = signedInUserId == null,
+                    // By id, never by email: a new account can have the same email as the deleted one.
+                    isSameUser = record.userId == signedInUserId,
+                )
+            )
+        }
+        return cards
+    }
+
+    private fun withDeletion(
+        ticketState: ProfileUiState,
+        deletionUi: DeletionUi,
+        cards: List<DeletionNotice>,
+    ): ProfileUiState {
+        // The running deletion has a record of its own. Its card would say "not confirmed" too early.
+        var shownCards: List<DeletionNotice> = cards
+        if (deletionUi.isDeleting) {
+            shownCards = emptyList()
+        }
+        return ticketState.copy(
             showDeleteSheet = deletionUi.askedAccount != null,
             deleteEmail = deletionUi.askedAccount?.email,
             isDeleting = deletionUi.isDeleting,
             showWorkingSheet = deletionUi.showWorkingSheet,
             deletionResult = deletionUi.result,
             showLoadError = deletionUi.showLoadError,
+            notices = shownCards,
         )
     }
 

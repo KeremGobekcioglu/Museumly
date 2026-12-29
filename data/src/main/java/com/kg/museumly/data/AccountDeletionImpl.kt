@@ -17,7 +17,9 @@ import com.kg.museumly.domain.model.UserProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -90,13 +92,42 @@ class AccountDeletionImpl @Inject constructor(
     // 3. the gate in SessionRefresher: no token refresh while we close the session.
     private val lock: Mutex = Mutex()
 
-    override val notices: Flow<List<DeletionRecord>>
-        get() {
-            TODO("Account deletion, step 4")
+    override val notices: Flow<List<DeletionRecord>> = deletionStore.records
+        .map { records: List<DeletionRecord> ->
+            return@map withoutFinalAnswer(records)
+        }
+        .catch { e: Throwable ->
+            // Profile must open without the cards too. Anything but a failed read is a bug: don't hide it.
+            if (e !is IOException) {
+                throw e
+            }
+            Log.w(TAG, "Notices not readable: ${e.javaClass.simpleName}")
+            emit(emptyList())
         }
 
+    /**
+     * CLEANUP_PENDING is left out: only the phone has work to do there.
+     * One that the server never confirmed becomes a REMINDER after that, and then it is shown.
+     */
+    private fun withoutFinalAnswer(records: List<DeletionRecord>): List<DeletionRecord> {
+        val open: MutableList<DeletionRecord> = mutableListOf()
+        for (record: DeletionRecord in records) {
+            if (record.state != DeletionState.CLEANUP_PENDING) {
+                open.add(record)
+            }
+        }
+        return open
+    }
+
+    // Without the lock: a tap on Dismiss must not wait for a running DELETE.
+    // The store itself checks that it is still a reminder.
     override suspend fun dismissReminder(userId: String) {
-        TODO("Account deletion, step 4")
+        try {
+            deletionStore.removeReminder(userId)
+        } catch (e: IOException) {
+            // The card simply stays, so the user can tap again.
+            Log.w(TAG, "Reminder not removed: ${e.javaClass.simpleName}")
+        }
     }
 
     override suspend fun guardLogin(
